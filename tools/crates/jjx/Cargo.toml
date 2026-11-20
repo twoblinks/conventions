@@ -1,0 +1,19 @@
+[package]
+name = "jjx"
+description = "Fetch, push, sync and pull request helpers for jj, run from jj aliases"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+clap.workspace = true
+gix-url.workspace = true
+rustix.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "hello"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+fetched = { path = "../../fetched" }
+flat = { path = "../../flat" }
+greet = { path = "../../greet" }
+
+[lints]
+workspace = true

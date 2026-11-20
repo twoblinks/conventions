@@ -1,0 +1,539 @@
+# overlays.rust: the conventions' Rust toolchain (fenix's latest stable at
+# the locked revision, the dev shell's rustc) and build settings for Nix
+# builds, e.g. a NixOS module that builds a crate with the host's pkgs. See
+# the skill `rust-build`.
+#
+# - pkgs.rustToolchain: rustc and cargo (flake-modules/rust-toolchain.nix).
+# - pkgs.rustLintToolchain: the same with clippy and rustfmt, for the lint
+#   and the clippy derivations.
+# - pkgs.buildRustCrate, which crate2nix's Cargo.nix uses: builds with it,
+#   and compiles the repository's own crates with
+#   pkgs.rustLocalCrateSettings.
+# - pkgs.crate2nixWorkspace { root; ... }: a workspace from its committed
+#   Cargo.nix: the members' packages, each member's tests and clippy, the
+#   lint, and the check that Cargo.nix is current
+#   (flake-modules/crate2nix-workspace.nix). flakeModules.rust builds with it.
+# - pkgs.crate2nixMembers src: its `members`, `{ <member> = package; }`.
+# - pkgs.rustToolchainPlatform: rustPlatform (buildRustPackage) with it, for
+#   Rust packages we build ourselves with cargo. Its cargoSetupHook brings
+#   pkgs.rustBuildDirHook.
+# - pkgs.rustBuildDirHook: maps the build directory to /build in the
+#   binaries (./rust-build-dir-hook.sh), so that a build with and one without
+#   Nix's sandbox give the same bytes. For cargo builds with a toolchain of
+#   their own: add it to nativeBuildInputs. buildRustCrate maps it to / by
+#   itself (nixpkgs' build-crate.nix).
+#
+# nixpkgs' own rustc and rustPlatform stay: replacing them would rebuild
+# every Rust package of nixpkgs instead of taking it from the binary cache.
+{ inputs, lib, ... }:
+let
+  # A crate whose source is not fetched (a path or cleaned source, as
+  # crate2nix writes for the workspace and path dependencies); crates from a
+  # registry (fetchurl, or fetchCrate without `src`) or git (fetchgit) are
+  # dependencies.
+  isLocal = crate: crate ? src && !lib.isDerivation crate.src;
+  # Without Markdown, so that a change to a crate's README leaves it cached.
+  # A crate that reads its README (`include_str!`) sets its `src` in
+  # `crateOverrides`, which apply after this.
+  inherit (import ../lib { inherit lib; }) withoutDocs;
+  localAttrs =
+    settings: crate:
+    let
+      release = crate.release or true;
+      hasBin = (crate.crateBin or [ ]) != [ ] && !(crate.procMacro or false);
+    in
+    {
+      src = withoutDocs crate.src;
+      codegenUnits = crate.codegenUnits or settings.codegenUnits;
+      # buildRustCrate passes `-C opt-level=3` first; rustc takes the last.
+      extraRustcOpts =
+        (crate.extraRustcOpts or [ ])
+        ++ lib.optional (release && settings.optLevel != null) "-C opt-level=${toString settings.optLevel}"
+        ++ lib.optional (release && hasBin && settings.lto != null) "-C lto=${settings.lto}";
+    };
+  # pkgs.buildRustCrate is a functor with `override` (callPackage); Cargo.nix
+  # uses it to set `defaultCrateOverrides`, so the wrapper keeps it.
+  withLocalSettings = settings: buildRustCrate: {
+    __functor =
+      _: crate: buildRustCrate (crate // lib.optionalAttrs (isLocal crate) (localAttrs settings crate));
+    override = args: withLocalSettings settings (buildRustCrate.override args);
+  };
+  toolchain =
+    final: components:
+    final.callPackage ../flake-modules/rust-toolchain.nix { inherit (inputs) fenix; } components;
+in
+{
+  config.flake.overlays.rust = final: prev: {
+    rustToolchain = toolchain final [
+      "cargo"
+      "rustc"
+    ];
+    rustLintToolchain = toolchain final [
+      "cargo"
+      "clippy"
+      "rustc"
+      "rustfmt"
+    ];
+    # How buildRustCrate compiles local crates; dependencies keep nixpkgs'
+    # defaults (opt-level 3, one codegen unit). Override with an overlay of
+    # your own: `rustLocalCrateSettings = prev.rustLocalCrateSettings // { ... }`.
+    rustLocalCrateSettings = {
+      # Parallel codegen within the crate: rebuilding only the own crates
+      # takes a fraction of the time with one unit.
+      codegenUnits = 16;
+      # null keeps buildRustCrate's 3.
+      optLevel = null;
+      # `-C lto=` for crates with binaries, e.g. "thin" for cross-crate
+      # inlining; null for none.
+      lto = null;
+    };
+    buildRustCrate = withLocalSettings final.rustLocalCrateSettings (
+      prev.buildRustCrate.override {
+        rustc = final.rustToolchain;
+        cargo = final.rustToolchain;
+      }
+    );
+    rustBuildDirHook = final.makeSetupHook { name = "rust-build-dir-hook"; } ./rust-build-dir-hook.sh;
+    rustToolchainPlatform =
+      (final.makeRustPlatform {
+        rustc = final.rustToolchain;
+        cargo = final.rustToolchain;
+      }).overrideScope
+        (
+          _: platform: {
+            # buildRustPackage and every build that vendors with it.
+            cargoSetupHook = platform.cargoSetupHook.overrideAttrs (old: {
+              propagatedBuildInputs = old.propagatedBuildInputs or [ ] ++ [ final.rustBuildDirHook ];
+            });
+          }
+        );
+    crate2nixWorkspace = import ../flake-modules/crate2nix-workspace.nix {
+      pkgs = final;
+      inherit lib;
+    };
+    # { <member> = derivation; } of the crate2nix workspace at `src` (a path
+    # or store path with Cargo.nix).
+    crate2nixMembers = src: (final.crate2nixWorkspace { root = src; }).members;
+  };
+
+  config.perSystem =
+    { config, pkgs, ... }:
+    let
+      rustPkgs = pkgs.extend inputs.self.overlays.rust;
+      hello = rustPkgs.buildRustCrate {
+        crateName = "hello";
+        version = "0.1.0";
+        src = ../checks/rust-hello;
+      };
+      # The same crate as a fetched dependency.
+      helloDep = rustPkgs.buildRustCrate {
+        crateName = "hello";
+        version = "0.1.0";
+        src = rustPkgs.writeTextDir "src/main.rs" "fn main() {}";
+      };
+      codegenUnits = drv: lib.hasInfix "-C codegen-units=16" drv.buildPhase;
+      # The build directory is mapped in both kinds of builds.
+      mapsBuildDir =
+        lib.hasInfix "--remap-path-prefix=$NIX_BUILD_TOP=" hello.buildPhase
+        && lib.any (
+          hook: lib.elem rustPkgs.rustBuildDirHook (hook.propagatedBuildInputs or [ ])
+        ) zlibPackage.nativeBuildInputs;
+      # Links zlib from the Nix store, with crate2nix and with cargo.
+      zlibCrate = rustPkgs.buildRustCrate {
+        crateName = "rust-zlib";
+        version = "0.1.0";
+        edition = "2024";
+        src = ../checks/rust-zlib;
+        crateBin = [
+          {
+            name = "rust-zlib";
+            path = "src/main.rs";
+          }
+        ];
+        buildInputs = [ rustPkgs.zlib ];
+      };
+      zlibPackage = rustPkgs.rustToolchainPlatform.buildRustPackage {
+        pname = "rust-zlib";
+        version = "0.1.0";
+        src = ../checks/rust-zlib;
+        cargoLock.lockFile = ../checks/rust-zlib/Cargo.lock;
+        buildInputs = [ rustPkgs.zlib ];
+      };
+      inherit (pkgs.stdenv.hostPlatform) isLinux;
+      # rustc links with its rust-lld here (`gcc-ld/ld.lld`), elsewhere
+      # with the linker of `cc`.
+      selfContainedLld = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
+
+      # crate2nixWorkspace on the fixture ../checks/rust-workspace: the
+      # member `hello` and its path dependency `greet`, a crate outside the
+      # workspace. With rustc timed; `untimed` for comparison.
+      fixture = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-workspace;
+        timeRustc = true;
+      };
+      untimed = rustPkgs.crate2nixWorkspace { root = ../checks/rust-workspace; };
+      # With `repository`, rooted at conventions/nix: `fetched` and `flat`
+      # built from a derivation, as dependencies from a registry are, and
+      # `hello` with an override of its own, which the remap must survive.
+      repositoryArgs = {
+        root = ../checks/rust-workspace;
+        timeRustc = true;
+        repository = {
+          root = ../.;
+          url = "https://example.com/fixture";
+        };
+        crateOverrides = {
+          fetched = _: { src = copied ../checks/rust-workspace/fetched; };
+          flat = _: { src = copied ../checks/rust-workspace/flat; };
+          hello = attrs: {
+            extraRustcOpts = (attrs.extraRustcOpts or [ ]) ++ [ "-C debug-assertions=on" ];
+            preConfigure = "echo hello: own preConfigure\n";
+          };
+        };
+      };
+      repositoryFixture = rustPkgs.crate2nixWorkspace repositoryArgs;
+      copied = dir: pkgs.runCommand "copied-source" { } "cp -r ${dir} $out";
+      repositoryClippy = repositoryFixture.clippy "hello";
+      nullRepository = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-workspace;
+        repository = null;
+      };
+      # A local crate outside `repository.root` (greet) fails evaluation.
+      outsideRoot =
+        builtins.tryEval
+          (rustPkgs.crate2nixWorkspace {
+            root = ../checks/rust-workspace;
+            repository = {
+              root = ../checks/rust-workspace/crates;
+              url = "https://example.com/fixture";
+            };
+          }).members.hello.drvPath;
+      # greet from a source rooted at the fixture, where buildRustCrate
+      # builds in ./greet (`workspace_member = null`): its path in the
+      # repository would be wrong, so its build fails. Its dependencies are
+      # repositoryFixture's.
+      deepSource = pkgs.testers.testBuildFailure (
+        depOf "greet"
+          (rustPkgs.crate2nixWorkspace (
+            repositoryArgs
+            // {
+              crateOverrides = repositoryArgs.crateOverrides // {
+                greet = _: {
+                  src = lib.fileset.toSource {
+                    root = ../checks/rust-workspace;
+                    fileset = ../checks/rust-workspace/greet;
+                  };
+                  workspace_member = null;
+                };
+              };
+            }
+          )).members.hello
+      );
+      # What `hello --locations` prints.
+      repositoryLocations = pkgs.writeText "locations" ''
+        hello checks/rust-workspace/crates/hello/src/main.rs
+        greet checks/rust-workspace/greet/src/lib.rs
+        fetched /fetched-0.1.0/src/lib.rs
+        flat /flat-0.1.0/lib.rs
+        flat::other /flat-0.1.0/other.rs
+        repository https://example.com/fixture
+        hello crate checks/rust-workspace/crates/hello
+        greet crate checks/rust-workspace/greet
+        fetched crate -
+        debug assertions true
+      '';
+      # `drv`, failing to build unless its EXTRA_RUSTC_FLAGS, after
+      # configure, are `flags`, in any order.
+      withRemaps =
+        flags: drv:
+        drv.overrideAttrs (old: {
+          postConfigure = (old.postConfigure or "") + ''
+            printf '%s\n' $EXTRA_RUSTC_FLAGS | LC_ALL=C sort > flags
+            printf '%s\n' ${lib.escapeShellArgs flags} | LC_ALL=C sort > want
+            diff -u want flags
+          '';
+        });
+      # The `rust` a crate builds with, when timed.
+      timedRust =
+        drv: lib.findFirst (p: lib.hasSuffix "-timed" (p.name or "")) null (drv.nativeBuildInputs or [ ]);
+      helloClippy = fixture.clippy "hello";
+      # rustc-timed.rs compiled with the workspace lints (`-D warnings`),
+      # metadata only. conventions' own Cargo.toml, the same as the
+      # rust-workspace template's: the .envrc files already watch it.
+      lintTimed =
+        let
+          lints = (lib.importTOML ../../Cargo.toml).workspace.lints;
+          flags =
+            prefix:
+            lib.mapAttrsToList (
+              name: v: {
+                priority = v.priority or 0;
+                flag = "--${v.level or v} ${prefix}${name}";
+              }
+            );
+          sorted = lib.sortOn (f: f.priority) (flags "" lints.rust ++ flags "clippy::" lints.clippy);
+        in
+        ''
+          TB_RUSTC_TOOLCHAIN=${rustPkgs.rustToolchain} ${rustPkgs.rustLintToolchain}/bin/clippy-driver \
+            --edition 2024 --crate-type bin --emit metadata -o lint.rmeta \
+            ${lib.concatMapStringsSep " " (f: f.flag) sorted} -D warnings \
+            ${../flake-modules/rustc-timed.rs}
+        '';
+      # `drv`, failing to build unless the rustc on its PATH is timed.
+      onTimedRustc =
+        drv:
+        drv.overrideAttrs (old: {
+          preBuild = (old.preBuild or "") + ''
+            case "$(command -v rustc)" in
+              *-timed/bin/rustc) ;;
+              *) echo "rustc is not timed: $(command -v rustc)"; exit 1 ;;
+            esac
+          '';
+        });
+      helloBinary = fixture.binary {
+        package = "hello";
+        pname = "greeter";
+      };
+      helloTest = fixture.test "hello" {
+        inputs = [ pkgs.hello ];
+        env.GREETING = "hi";
+      };
+      # The crate `name` among the dependencies of a `hello` derivation.
+      depOf = name: drv: lib.findFirst (dep: dep.crateName == name) null drv.dependencies;
+      greetOf = depOf "greet";
+      has = infix: drv: lib.hasInfix infix drv.buildPhase;
+      staleLock = builtins.toFile "Cargo.lock" ''
+        version = 4
+
+        [[package]]
+        name = "greet"
+        version = "0.1.0"
+
+        [[package]]
+        name = "hello"
+        version = "0.1.0"
+        dependencies = ["greet", "anyhow"]
+
+        [[package]]
+        name = "anyhow"
+        version = "1.0.0"
+      '';
+      staleCargoNix = builtins.tryEval (
+        (rustPkgs.crate2nixWorkspace {
+          root = ../checks/rust-workspace;
+          lockFile = staleLock;
+        }).cargoNixCurrent.drvPath
+      );
+    in
+    {
+      # The binaries start without LD_LIBRARY_PATH: on Linux, RUNPATH names
+      # zlib, also when rust-lld links (the ld wrapper of rust-toolchain.nix).
+      checks.rust-linker = pkgs.runCommand "rust-linker" { nativeBuildInputs = [ pkgs.binutils ]; } ''
+        for bin in ${zlibCrate}/bin/rust-zlib ${zlibPackage}/bin/rust-zlib; do
+          echo "$bin"
+          "$bin" | grep '^zlib ${rustPkgs.zlib.version}$'
+          ${lib.optionalString isLinux ''
+            readelf -p .comment "$bin" | grep ${lib.optionalString (!selfContainedLld) "-v"} 'Linker: LLD'
+            readelf -d "$bin" | grep -E 'RUNPATH.*${lib.getLib rustPkgs.zlib}/lib'
+          ''}
+        done
+        touch $out
+      '';
+
+      # The overlay's rustc is the dev shell's, buildRustCrate builds with it
+      # and applies the local settings to local crates only.
+      checks.rust-overlay =
+        assert lib.assertMsg (lib.elem rustPkgs.rustToolchain hello.nativeBuildInputs)
+          "overlays.rust: buildRustCrate does not use pkgs.rustToolchain";
+        assert lib.assertMsg (
+          codegenUnits hello && !codegenUnits helloDep
+        ) "overlays.rust: rustLocalCrateSettings apply to the wrong crates";
+        assert lib.assertMsg (
+          rustPkgs.rustToolchainPlatform.rust.rustc == rustPkgs.rustToolchain
+        ) "overlays.rust: rustToolchainPlatform does not use pkgs.rustToolchain";
+        assert lib.assertMsg mapsBuildDir "overlays.rust: a build does not map the build directory";
+        rustPkgs.runCommand "rust-overlay" { } ''
+          want=$(${config.conventions.rust.toolchain}/bin/rustc --version)
+          have=$(${rustPkgs.rustToolchain}/bin/rustc --version)
+          if [ "$have" != "$want" ]; then
+            echo "overlays.rust has $have, the dev shell $want" >&2
+            exit 1
+          fi
+          ${hello}/bin/hello
+          touch $out
+        '';
+
+      # timeRustc: rustc is timed in the packages and in clippy (on top of
+      # its toolchain), not without it, and it is the one the builds of
+      # `greet` and of clippy run; the line it prints; rustc's output and
+      # exit code as they were; the same binary as without it; the program
+      # passes the template's lints.
+      checks.rust-timed =
+        let
+          rustc = "${timedRust fixture.members.hello}/bin/rustc";
+          line =
+            crate: type:
+            ''^@tb-rustc \{"crate":"${crate}","type":"${type}","wall":[0-9.]+,"user":[0-9.]+,"system":[0-9.]+,"maxrss_kb":[0-9]+,"blocks_in":[0-9]+,"blocks_out":[0-9]+\}$'';
+        in
+        assert lib.assertMsg (
+          timedRust fixture.members.hello != null
+          && timedRust (greetOf fixture.members.hello) != null
+          && timedRust untimed.members.hello == null
+          && (
+            !fixture.clippySupported
+            || lib.elem "${rustPkgs.rustLintToolchain}" (map toString (timedRust helloClippy).paths)
+          )
+        ) "crate2nixWorkspace: timeRustc wraps the wrong rustc";
+        pkgs.runCommand "rust-timed" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
+          : ${onTimedRustc (greetOf fixture.members.hello)}
+          ${lib.optionalString fixture.clippySupported ": ${onTimedRustc helloClippy}"}
+          cmp ${fixture.members.hello}/bin/hello ${untimed.members.hello}/bin/hello
+          # The wrapper's own remap (of the real toolchain) is not tested:
+          # without rust-src no path of the toolchain reaches the outputs. It
+          # matters for a toolchain with rust-src.
+          echo 'pub fn f() {}' > ok.rs
+          ${rustc} --crate-name ok --crate-type lib ok.rs 2> err
+          grep -E '${line "ok" "lib"}' err
+          echo 'pub fn f() { x }' > bad.rs
+          rc=0
+          ${rustc} --crate-name bad --crate-type lib bad.rs 2> err || rc=$?
+          [ "$rc" = 1 ]
+          grep -F 'error[E0425]' err
+          grep -E '${line "bad" "lib"}' err
+          [ "$(${rustc} --version 2>&1)" = "$(${rustPkgs.rustToolchain}/bin/rustc --version)" ]
+          ${lintTimed}
+          touch $out
+        '';
+
+      # crate2nixWorkspace: the checks have their names; the clippy
+      # derivation compiles the member's binary and tests with clippy-driver
+      # and the toolchain that has it, the workspace lints and the test
+      # flags; the test run has its inputs and environment; `binary` is the
+      # package's derivation with its program named; the dependency
+      # outside the workspace is the package's derivation in every graph
+      # (a member compiles again with the test flags; a registry dependency
+      # differs where the dev-dependencies change its features, as with
+      # cargo); a stale lock fails cargo-nix. The fixture's test and clippy
+      # are built and run too.
+      checks.rust-crate2nix =
+        assert lib.assertMsg (
+          lib.attrNames (fixture.checks { }) == [
+            "cargo-nix"
+            "crate-hello"
+          ]
+          ++ lib.optional fixture.clippySupported "crate-hello-clippy"
+          ++ [ "crate-hello-test" ]
+        ) "crate2nixWorkspace: checks are named differently";
+        assert lib.assertMsg (
+          !fixture.clippySupported
+          || (
+            helloClippy.name == "rust_hello-0.1.0-clippy"
+            && has ''RUSTC_DRIVER="clippy-driver"'' helloClippy
+            && has "build_bin_test" helloClippy
+            && has "-D warnings" helloClippy
+            && has "-W clippy::pedantic" helloClippy
+            && has "-D unsafe_code" helloClippy
+            && has "-C debug-assertions=on" helloClippy
+            && has "-C opt-level=0" helloClippy
+            && helloClippy.capLints == "forbid"
+            && lib.elem rustPkgs.rustLintToolchain helloClippy.nativeBuildInputs
+            && !has "clippy-driver" (greetOf helloClippy)
+            # The tests' `CARGO_MANIFEST_DIR` is the source in the store (the
+            # fixture's test reads tests/fixtures/name.txt through it).
+            && helloClippy.postConfigure == "\nexport CARGO_MANIFEST_DIR=${fixture.members.hello.src}\n"
+            && !lib.hasInfix "CARGO_MANIFEST_DIR" (fixture.members.hello.postConfigure or "")
+          )
+        ) "crate2nixWorkspace: the clippy derivation has the wrong flags";
+        assert lib.assertMsg (
+          has "rust_hello-0.1.0-test" helloTest
+          && helloTest.buildInputs == [ pkgs.hello ]
+          && helloTest.GREETING == "hi"
+        ) "crate2nixWorkspace: the test run has the wrong inputs";
+        assert lib.assertMsg (
+          (greetOf fixture.members.hello).drvPath == (greetOf helloClippy).drvPath
+        ) "crate2nixWorkspace: the clippy graph builds the dependency again";
+        assert lib.assertMsg (
+          helloBinary.drvPath == fixture.members.hello.drvPath
+          && helloBinary.meta.mainProgram == "greeter"
+          &&
+            (helloBinary.overrideAttrs (_: {
+              postInstall = "true";
+            })).meta.mainProgram == "greeter"
+        ) "crate2nixWorkspace: binary is a derivation of its own, or a variant loses its name";
+        assert lib.assertMsg (
+          !staleCargoNix.success
+        ) "crate2nixWorkspace: cargoNixCurrent accepts a stale lock";
+        pkgs.linkFarm "rust-crate2nix" (
+          {
+            cargo-nix = fixture.cargoNixCurrent;
+            test = fixture.test "hello" { };
+          }
+          // lib.optionalAttrs fixture.clippySupported { clippy = helloClippy; }
+        );
+
+      # crate2nixWorkspace's `repository`: file!() of the local crates
+      # (hello's binary, greet's library) relative to the root, of the
+      # others (fetched's library under src/, flat's at the top with a
+      # module next to it) under /<name>-<version>/; the variables in the
+      # local crates alone; one remap per top-level entry of a crate, none
+      # of the empty prefix; hello's own override kept (its flag and
+      # preConfigure); the same dependencies and remap in the clippy graph
+      # (the tests and clippy build); null changes no derivation; a local
+      # crate outside the root fails evaluation, one built below the top of
+      # its source fails to build.
+      checks.rust-crate2nix-repository =
+        let
+          hello = repositoryFixture.members.hello;
+          remap = dir: entry: "--remap-path-prefix=${entry}=${dir}/${entry}";
+        in
+        assert lib.assertMsg (
+          nullRepository.members.hello.drvPath == untimed.members.hello.drvPath
+          && (nullRepository.test "hello" { }).drvPath == (untimed.test "hello" { }).drvPath
+          && (
+            !fixture.clippySupported
+            || (nullRepository.clippy "hello").drvPath == (untimed.clippy "hello").drvPath
+          )
+        ) "crate2nixWorkspace: `repository = null` changes the derivations";
+        assert lib.assertMsg (
+          lib.hasPrefix "echo hello: own preConfigure\n" hello.preConfigure
+          && has "-C debug-assertions=on" hello
+        ) "crate2nixWorkspace: `repository` drops a crate's own override";
+        assert lib.assertMsg (
+          !fixture.clippySupported
+          || (
+            lib.all (name: (depOf name hello).drvPath == (depOf name repositoryClippy).drvPath) [
+              "fetched"
+              "flat"
+              "greet"
+            ]
+            && repositoryClippy.preConfigure == hello.preConfigure
+            && repositoryClippy.TWOBLINKS_CRATE_PATH == hello.TWOBLINKS_CRATE_PATH
+          )
+        ) "crate2nixWorkspace: the clippy graph has other remaps or dependencies";
+        assert lib.assertMsg (
+          !outsideRoot.success
+        ) "crate2nixWorkspace: a local crate outside repository.root evaluates";
+        pkgs.runCommand "rust-crate2nix-repository" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
+          ${hello}/bin/hello --locations > locations
+          diff -u ${repositoryLocations} locations
+          : ${
+            withRemaps (map (remap "checks/rust-workspace/crates/hello") [
+              "Cargo.toml"
+              "src"
+              "tests"
+            ]) hello
+          }
+          : ${
+            withRemaps (map (remap "/flat-0.1.0") [
+              "Cargo.toml"
+              "lib.rs"
+              "other.rs"
+            ]) (depOf "flat" hello)
+          }
+          grep -F 'the local crate greet builds in' ${deepSource.out}/testBuildFailure.log
+          : ${repositoryFixture.test "hello" { }}
+          ${lib.optionalString fixture.clippySupported ": ${repositoryClippy}"}
+          touch $out
+        '';
+    };
+}

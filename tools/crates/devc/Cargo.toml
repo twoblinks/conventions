@@ -1,0 +1,18 @@
+[package]
+name = "devc"
+description = "Build, load and enter a repository's dev container from the host's dev shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+clap = { workspace = true, features = ["env"] }
+secrecy.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

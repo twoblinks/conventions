@@ -1,0 +1,5 @@
+{
+  "rust-analyzer.check.command": "clippy",
+  "nix.enableLanguageServer": true,
+  "nix.serverPath": "nil"
+}

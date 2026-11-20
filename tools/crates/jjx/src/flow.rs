@@ -1,0 +1,597 @@
+//! The commands. They work on the remote `origin` and the stack below `@`;
+//! `wt`, `wr` and part of `tidy` on workspaces.
+
+use crate::run::Tools;
+
+/// The nearest commit worth pushing: described and with changes, so the
+/// empty working copy on top is skipped.
+const PUSHABLE: &str = r#"heads(::@ & mutable() & ~description(exact:"") & (~empty() | merges()))"#;
+
+/// The working copy when it can be dropped: empty and without description.
+const DISCARDABLE: &str = r#"@ & empty() & description(exact:"")"#;
+
+/// Where the stack below `@` leaves the immutable history: trunk or an
+/// untracked branch of someone else.
+const FORK_POINT: &str = "heads(::@ & immutable())";
+
+/// The local changes not on trunk.
+const LOCAL: &str = "mutable() ~ ::trunk()";
+
+const NAMES: &str = r#"local_bookmarks.map(|b| b.name() ++ "\n").join("")"#;
+const ORIGIN_NAMES: &str =
+    r#"remote_bookmarks.filter(|b| b.remote() == "origin").map(|b| b.name() ++ "\n").join("")"#;
+
+/// `jj on`: fetch and start a new change on `bookmark` or trunk.
+pub(crate) fn on(tools: &Tools, bookmark: Option<&str>) -> Result<(), String> {
+    tools.jj_run(&["git", "fetch"])?;
+    let dest = bookmark.map_or_else(|| "trunk()".to_owned(), at_origin);
+    tools.jj_run(&["new", &dest])
+}
+
+/// `jj push`: move the bookmark (`name`, or the closest one below) to the
+/// nearest pushable commit and push it. Below a merged branch, trunk and the
+/// branch share a commit: then only the branch moves. Several bookmarks on
+/// the closest commits are an error: it pushes one. Returns the pushed
+/// bookmark.
+pub(crate) fn push(tools: &Tools, name: Option<&str>) -> Result<String, String> {
+    let target = pushable(tools)?;
+    let name = if let Some(name) = name {
+        name.to_owned()
+    } else {
+        let trunk = trunk_name(tools)?;
+        match own_bookmarks(tools, &target, &trunk)?.as_slice() {
+            [one] => one.clone(),
+            [] if resolves(
+                tools,
+                &format!(
+                    "{} & bookmarks(exact:{})",
+                    closest_bookmarked(&target),
+                    quote(&trunk)
+                ),
+            ) =>
+            {
+                trunk
+            }
+            [] => return Err("no bookmark below the change; name one: jj push -b <name>".into()),
+            several => {
+                return Err(format!(
+                    "several bookmarks below the change ({}); pick one: jj push -b <name>",
+                    several.join(", ")
+                ));
+            }
+        }
+    };
+    tools.jj_run(&["bookmark", "set", &name, "-r", &target])?;
+    tools.jj_run(&["git", "push", "-b", &name])?;
+    Ok(name)
+}
+
+/// The prefix of new branches' names: `CONVENTIONS_BRANCH_PREFIX`, such as
+/// `jdoe/` where CI trusts a person's own branches (rule
+/// `pull-requests`).
+fn branch_prefix(tools: &Tools) -> String {
+    tools
+        .var("CONVENTIONS_BRANCH_PREFIX")
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// `jj pr`: push the change on its own bookmark and open a pull request
+/// against the branch it is based on, or print the open one.
+pub(crate) fn pr(tools: &Tools, name: Option<&str>, gh_args: &[String]) -> Result<(), String> {
+    let target = pushable(tools)?;
+    let trunk = trunk_name(tools)?;
+    let name = if let Some(name) = name {
+        name.to_owned()
+    } else {
+        match own_bookmarks(tools, &target, &trunk)?.as_slice() {
+            [] => format!(
+                "{}{}",
+                branch_prefix(tools),
+                log(tools, &target, r#""push-" ++ change_id.short()"#)?
+            ),
+            [one] => one.clone(),
+            several => {
+                return Err(format!(
+                    "several bookmarks below the change ({}); pick one: jj pr -b <name>",
+                    several.join(", ")
+                ));
+            }
+        }
+    };
+    push(tools, Some(&name))?;
+
+    let repo = github_repo(tools)?;
+    let base = fork_branch(tools, &trunk)?.unwrap_or(trunk);
+    let open = tools.gh(&[
+        "pr", "list", "--repo", &repo, "--head", &name, "--state", "open", "--json", "url",
+    ])?;
+    if let Some(url) = first_url(&open)? {
+        println!("{url}");
+        return Ok(());
+    }
+    let descriptions = log_reversed(
+        tools,
+        &format!("{}..{target}", at_origin(&base)),
+        r#"description ++ "\0""#,
+    )?;
+    let (title, body) = title_and_body(&descriptions);
+    let mut args = vec![
+        "pr", "create", "--repo", &repo, "--head", &name, "--base", &base, "--title", &title,
+        "--body", &body,
+    ];
+    args.extend(gh_args.iter().map(String::as_str));
+    eprintln!("jjx: gh pr create --head {name} --base {base}");
+    print!("{}", tools.gh(&args)?);
+    Ok(())
+}
+
+/// `jj sync`: fetch and rebase the stack below `@` onto the latest `base`,
+/// by default the branch it forked from, else trunk.
+/// Keeps the other workspaces fresh: the stack may hold theirs.
+pub(crate) fn sync(tools: &Tools, base: Option<&str>) -> Result<(), String> {
+    workspaces::keeping_fresh(tools, || sync_here(tools, base))
+}
+
+fn sync_here(tools: &Tools, base: Option<&str>) -> Result<(), String> {
+    // Before the fetch: afterwards the remote bookmark has moved away
+    // from the stack.
+    let base = match base {
+        Some(base) => Some(base.to_owned()),
+        None => fork_branch(tools, &trunk_name(tools)?)?,
+    };
+    tools.jj_run(&["git", "fetch"])?;
+    let dest = match base {
+        Some(base) if resolves(tools, &at_origin(&base)) => at_origin(&base),
+        Some(base) => {
+            eprintln!("jjx: {base}@origin is gone, rebasing onto trunk()");
+            "trunk()".to_owned()
+        }
+        None => "trunk()".to_owned(),
+    };
+    tools.jj_run(&["rebase", "-b", "@", "-d", &dest, "--skip-emptied"])
+}
+
+/// `jj pull`: fetch `target` (a bookmark or pull request number, by default
+/// the closest bookmark), track it, and put the local changes on top of it.
+/// Keeps the other workspaces fresh, like `sync`.
+pub(crate) fn pull(tools: &Tools, target: Option<&str>) -> Result<(), String> {
+    workspaces::keeping_fresh(tools, || pull_here(tools, target))
+}
+
+fn pull_here(tools: &Tools, target: Option<&str>) -> Result<(), String> {
+    let trunk = trunk_name(tools)?;
+    let name = match target {
+        Some(t) if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) => pr_branch(tools, t)?,
+        Some(t) => t.to_owned(),
+        None => {
+            let Some(name) = own_bookmarks(tools, "@", &trunk)?.into_iter().next() else {
+                eprintln!("jjx: no branch below @, syncing with trunk");
+                return sync_here(tools, None);
+            };
+            name
+        }
+    };
+    let local = format!("bookmarks(exact:{})", quote(&name));
+    // The local changes on the branch, by change ID: the fetch may rewrite
+    // them when the remote branch was rewritten.
+    let mine = if resolves(tools, &format!("{local} & ::@")) {
+        lines(&log(
+            tools,
+            &format!("({local}..@) ~ ({DISCARDABLE})"),
+            r#"change_id ++ "\n""#,
+        )?)
+    } else {
+        Vec::new()
+    };
+
+    tools.jj_run(&["git", "fetch"])?;
+    let remote = at_origin(&name);
+    if !resolves(tools, &remote) {
+        return Err(format!("{name} is not on origin"));
+    }
+    let pattern = format!("exact:{name}");
+    let tracked = tools.jj(&[
+        "bookmark",
+        "list",
+        "--all-remotes",
+        &pattern,
+        "-T",
+        r#"if(remote == "origin" && tracked, "tracked\n")"#,
+    ]);
+    if tracked.is_err() || tracked.is_ok_and(|t| t.trim().is_empty()) {
+        tools.jj_run(&["bookmark", "track", &remote])?;
+    }
+    let conflict = tools.jj(&[
+        "bookmark",
+        "list",
+        &pattern,
+        "-T",
+        r#"if(conflict, "conflict")"#,
+    ])?;
+    if !conflict.trim().is_empty() {
+        return Err(format!(
+            "{name} has local changes and changes on origin; rebase yours onto {remote} \
+             and set it: jj bookmark set {name} -r <change>"
+        ));
+    }
+
+    if mine.is_empty() {
+        if resolves(tools, &format!("@- & {local} & ({DISCARDABLE})-")) {
+            eprintln!("jjx: already on {name}");
+            Ok(())
+        } else {
+            tools.jj_run(&["new", &name])
+        }
+    } else {
+        let changes: Vec<_> = mine.iter().map(|c| format!("change_id({c})")).collect();
+        let roots = format!("roots({})", changes.join(" | "));
+        tools.jj_run(&["rebase", "-s", &roots, "-d", &name, "--skip-emptied"])
+    }
+}
+
+/// `jj tidy`: fetch and abandon the local changes that are already on
+/// trunk, e.g. squash-merged. Finds them by rebasing all local stacks onto
+/// trunk in an operation that is never integrated: the changes that become
+/// empty there are merged. Changes on top of merged ones move onto trunk,
+/// everything else stays where it is. Then offers to remove the other
+/// workspaces that hold nothing else; `confirm` asks. `offline` skips the
+/// fetch; so does a fetch that cannot reach origin.
+pub(crate) fn tidy(
+    tools: &Tools,
+    dry_run: bool,
+    offline: bool,
+    confirm: &mut dyn FnMut(&str) -> bool,
+) -> Result<(), String> {
+    if offline {
+        eprintln!("jjx: offline: not fetching, trunk is as fetched last");
+    } else {
+        fetch_if_reachable(tools)?;
+    }
+    track_pushed(tools, dry_run)?;
+    // First, so that their files count and go along with the abandon.
+    let (mut removable, others) = workspaces::snapshot_others(tools)?;
+    let merged = merged(tools)?;
+    removable.extend(workspaces::without_changes(
+        tools,
+        &others,
+        merged.as_deref(),
+    ));
+    if let Some(merged) = merged {
+        let revset = format!("({merged}) & mutable()");
+        if dry_run {
+            print!("{}", tools.jj(&["log", "-r", &revset])?);
+        } else {
+            onto_trunk(tools, &merged)?;
+            tools.jj_run(&["abandon", &revset])?;
+        }
+    }
+    let removed = workspaces::remove_confirmed(tools, &removable, dry_run, confirm);
+    if !dry_run {
+        workspaces::update_stale(tools, &others);
+    }
+    removed
+}
+
+/// `jj git fetch`, or nothing when origin cannot be reached, e.g. without
+/// network: what was fetched last is still correct, only older.
+fn fetch_if_reachable(tools: &Tools) -> Result<(), String> {
+    // jj has shown its report already.
+    match tools.jj_run_tee(&["git", "fetch"])? {
+        (true, _) => Ok(()),
+        (false, report) if unreachable(&report) => {
+            eprintln!("jjx: origin unreachable: going on offline, trunk is as fetched last");
+            Ok(())
+        }
+        (false, _) => Err("jj git fetch failed".to_owned()),
+    }
+}
+
+/// Whether a failed fetch's report says that origin (or the proxy to it)
+/// could not be reached, rather than e.g. that it refused the credentials.
+/// Matches the wording of git, curl and ssh, which jj passes on: they
+/// report it in no other way. Skips the `remote:` lines, which the server
+/// writes. A proxy's refusal (`CONNECT tunnel failed, response 403`) is not
+/// offline: it may be policy or credentials.
+fn unreachable(report: &str) -> bool {
+    const SIGNS: &[&str] = &[
+        // curl's "Could not resolve host" and "... proxy", ssh's "... hostname".
+        "could not resolve host",
+        "could not resolve proxy",
+        "resolving timed out",
+        "temporary failure in name resolution",
+        "name or service not known",
+        "nodename nor servname provided",
+        "network is unreachable",
+        "no route to host",
+        "connection refused",
+        "connection timed out",
+        "operation timed out",
+        "failed to connect to",
+        "could not connect to server",
+        "couldn't connect to server",
+    ];
+    report
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("remote:"))
+        .map(str::to_lowercase)
+        .any(|line| SIGNS.iter().any(|sign| line.contains(sign)))
+}
+
+/// Track the branches on origin that have a local bookmark at the same
+/// commit, as after a plain `git push`. jj takes untracked ones for someone
+/// else's: immutable, so tidy could neither rebase nor abandon them.
+fn track_pushed(tools: &Tools, dry_run: bool) -> Result<(), String> {
+    let refs = lines(&tools.jj(&[
+        "bookmark",
+        "list",
+        "--all-remotes",
+        "-T",
+        r#"if(!conflict && normal_target && (!remote || (remote == "origin" && !tracked)),
+            if(remote, "origin ", "local ") ++ normal_target.commit_id() ++ " " ++ name ++ "\n")"#,
+    ])?);
+    let (local, untracked): (Vec<_>, Vec<_>) = refs.iter().partition(|r| r.starts_with("local "));
+    for remote in untracked {
+        let name_at = &remote["origin ".len()..];
+        if !local.iter().any(|l| &l["local ".len()..] == name_at) {
+            continue;
+        }
+        let (_, name) = name_at.split_once(' ').unwrap_or_default();
+        let remote = at_origin(name);
+        if dry_run {
+            eprintln!("jjx: would track {name}@origin");
+        } else {
+            tools.jj_run(&["bookmark", "track", &remote])?;
+        }
+    }
+    Ok(())
+}
+
+/// Move the changes on top of `merged` (a revset) that are not merged
+/// themselves onto trunk, which holds what they build on. `jj abandon`
+/// would put them on the merged changes' old parents, where changes to the
+/// merged files conflict. They keep the other unmerged changes below them.
+fn onto_trunk(tools: &Tools, merged: &str) -> Result<(), String> {
+    let roots = lines(&log(
+        tools,
+        &format!("roots(({merged}):: ~ ({merged}))"),
+        r#"change_id ++ "\n""#,
+    )?);
+    // By change ID: a rebase rewrites commits, and with them their IDs.
+    for root in roots.iter().map(|c| format!("change_id({c})")) {
+        let dest = format!("heads((::({root})- ~ ::trunk() ~ ({merged})) | trunk())");
+        tools.jj_run(&["rebase", "-s", &root, "-d", &dest])?;
+    }
+    Ok(())
+}
+
+/// The local changes that are already on trunk, as a revset.
+fn merged(tools: &Tools) -> Result<Option<String>, String> {
+    let change_ids = r#"change_id ++ "\n""#;
+    // Not `trunk()..mutable()`: that holds the immutable commits below
+    // mutable ones, e.g. someone else's branch under a working copy, and
+    // jj refuses to rebase them.
+    let before = lines(&log(tools, LOCAL, change_ids)?);
+    if before.is_empty() {
+        eprintln!("jjx: no local changes");
+        return Ok(None);
+    }
+    let report = tools.jj_stderr(&[
+        "--no-integrate-operation",
+        "rebase",
+        "-s",
+        &format!("roots({LOCAL})"),
+        "-d",
+        "trunk()",
+        "--skip-emptied",
+    ])?;
+    // No operation when all stacks are on trunk already.
+    if report.lines().any(|l| l == "Nothing changed.") {
+        eprintln!("jjx: nothing merged");
+        return Ok(None);
+    }
+    let op = report
+        .lines()
+        .filter(|l| l.starts_with("Operation left uncommitted"))
+        .find_map(|l| l.rsplit(' ').next())
+        .ok_or_else(|| format!("no operation ID in jj's output: {report}"))?;
+    let after = lines(&tools.jj(&[
+        "--at-op",
+        op,
+        "log",
+        "--no-graph",
+        "-r",
+        "mutable()",
+        "-T",
+        change_ids,
+    ])?);
+    let merged: Vec<_> = before
+        .into_iter()
+        .filter(|c| !after.contains(c))
+        .map(|c| format!("change_id({c})"))
+        .collect();
+    if merged.is_empty() {
+        eprintln!("jjx: nothing merged");
+        return Ok(None);
+    }
+    Ok(Some(merged.join(" | ")))
+}
+
+/// The nearest pushable commit as a revset of its commit ID.
+fn pushable(tools: &Tools) -> Result<String, String> {
+    match lines(&log(tools, PUSHABLE, r#"commit_id ++ "\n""#)?).as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err("nothing to push: describe the change first (jj describe)".into()),
+        _ => Err("several heads to push below @; check out one of them".into()),
+    }
+}
+
+/// The closest bookmarks at or below `rev`, except trunk's.
+fn own_bookmarks(tools: &Tools, rev: &str, trunk: &str) -> Result<Vec<String>, String> {
+    let names = lines(&log(tools, &closest_bookmarked(rev), NAMES)?);
+    Ok(names.into_iter().filter(|n| n != trunk).collect())
+}
+
+/// The closest commits with bookmarks at or below `rev`, as a revset.
+/// Bookmarks behind trunk are merged branches, left over locally: never
+/// push to them.
+fn closest_bookmarked(rev: &str) -> String {
+    format!("heads(::{rev} & bookmarks() ~ ::trunk()-)")
+}
+
+/// The trunk bookmark's name: from the `trunk()` alias when it names one,
+/// else the main, master or trunk bookmark at `trunk()`.
+fn trunk_name(tools: &Tools) -> Result<String, String> {
+    if let Ok(alias) = tools.jj(&["config", "get", r#"revset-aliases."trunk()""#])
+        && let Some(name) = alias.trim().strip_suffix("@origin")
+        && !name.contains(['(', ')', ' ', '|'])
+    {
+        return Ok(name.trim_matches('"').to_owned());
+    }
+    let names = lines(&log(tools, "trunk()", ORIGIN_NAMES)?);
+    ["main", "master", "trunk"]
+        .into_iter()
+        .find(|n| names.iter().any(|m| m == n))
+        .map(str::to_owned)
+        .or_else(|| names.into_iter().next())
+        .ok_or_else(|| "trunk() has no bookmark on origin".to_owned())
+}
+
+/// The branch on origin the stack forked from, when it is not trunk.
+fn fork_branch(tools: &Tools, trunk: &str) -> Result<Option<String>, String> {
+    let names = lines(&log(tools, FORK_POINT, ORIGIN_NAMES)?);
+    if names.iter().any(|n| n == trunk) {
+        return Ok(None);
+    }
+    Ok(names.into_iter().next())
+}
+
+/// The head branch of pull request `number`, which must be in this repository.
+fn pr_branch(tools: &Tools, number: &str) -> Result<String, String> {
+    let repo = github_repo(tools)?;
+    let json = tools.gh(&[
+        "pr",
+        "view",
+        number,
+        "--repo",
+        &repo,
+        "--json",
+        "headRefName,isCrossRepository",
+    ])?;
+    let value: serde_json::Value =
+        serde_json::from_str(&json).map_err(|e| format!("gh pr view: {e}"))?;
+    if value["isCrossRepository"].as_bool() == Some(true) {
+        return Err(format!(
+            "pull request {number} comes from a fork; not supported"
+        ));
+    }
+    value["headRefName"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("gh pr view {number}: no headRefName"))
+}
+
+/// `HOST/OWNER/REPO` of origin, for `gh --repo`: gh needs no git checkout
+/// then. `GH_REPO` overrides it, as it does for gh.
+fn github_repo(tools: &Tools) -> Result<String, String> {
+    if let Some(repo) = tools.var("GH_REPO").filter(|r| !r.is_empty()) {
+        return repo
+            .into_string()
+            .map_err(|_| "GH_REPO is not UTF-8".to_owned());
+    }
+    let remotes = tools.jj(&["git", "remote", "list"])?;
+    let url = remotes
+        .lines()
+        .find_map(|l| l.strip_prefix("origin "))
+        .ok_or("no remote origin")?;
+    repo_of_url(url.trim())
+}
+
+fn repo_of_url(url: &str) -> Result<String, String> {
+    let parsed = gix_url::parse(url).map_err(|e| format!("remote url {url}: {e}"))?;
+    let host = parsed
+        .host()
+        .ok_or_else(|| format!("remote url {url}: no host"))?;
+    let path = parsed.path.to_string();
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    Ok(format!("{host}/{path}"))
+}
+
+fn first_url(json: &str) -> Result<Option<String>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("gh pr list: {e}"))?;
+    Ok(value[0]["url"].as_str().map(str::to_owned))
+}
+
+/// Pull request title and body from the descriptions of its commits, oldest
+/// first, separated by NUL: one commit gives its message, several the first
+/// line of the oldest and a list of all.
+fn title_and_body(descriptions: &str) -> (String, String) {
+    let messages: Vec<_> = descriptions
+        .split('\0')
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .collect();
+    let first_line = |m: &str| m.lines().next().unwrap_or_default().to_owned();
+    match messages.as_slice() {
+        [] => (String::new(), String::new()),
+        [one] => {
+            let (title, body) = one.split_once('\n').unwrap_or((one, ""));
+            (title.trim().to_owned(), body.trim().to_owned())
+        }
+        [oldest, ..] => (
+            first_line(oldest),
+            messages
+                .iter()
+                .map(|m| format!("- {}", first_line(m)))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+    }
+}
+
+fn log(tools: &Tools, revset: &str, template: &str) -> Result<String, String> {
+    tools.jj(&["log", "--no-graph", "-r", revset, "-T", template])
+}
+
+fn log_reversed(tools: &Tools, revset: &str, template: &str) -> Result<String, String> {
+    tools.jj(&[
+        "log",
+        "--no-graph",
+        "--reversed",
+        "-r",
+        revset,
+        "-T",
+        template,
+    ])
+}
+
+fn resolves(tools: &Tools, revset: &str) -> bool {
+    log(tools, revset, r#""x""#).is_ok_and(|out| !out.is_empty())
+}
+
+fn lines(out: &str) -> Vec<String> {
+    out.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `name@origin` as a revset.
+fn at_origin(name: &str) -> String {
+    format!("{}@origin", quote(name))
+}
+
+/// A revset string literal.
+fn quote(s: &str) -> String {
+    serde_json::Value::from(s).to_string()
+}
+
+mod workspaces;
+
+pub(crate) use workspaces::{wr, wt};
+
+#[cfg(test)]
+mod tests;

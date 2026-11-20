@@ -1,0 +1,8 @@
+line-length = 100
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "PL", "RUF"]
+ignore = [
+  # urlopen of a fixed https URL.
+  "S310",
+]

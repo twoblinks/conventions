@@ -1,0 +1,11 @@
+{
+  "name": "fixture",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "build": "node build.js",
+    "check": "node --check build.js",
+    "test": "node --test test.js",
+    "lint": "node --check test.js"
+  }
+}

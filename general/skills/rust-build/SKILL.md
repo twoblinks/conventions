@@ -1,0 +1,324 @@
+---
+name: rust-build
+description: How Nix builds Rust with the conventions' toolchain and settings - nixpkgs packages, programs built with cargo (buildRustPackage), crate2nix workspaces (codegen units, opt-level, LTO, per-crate overrides), Cargo profiles, the linker (rust-lld, RUNPATH), the build directory in binaries (same bytes with and without the sandbox, and what the remap misses), source paths relative to the repository (`file!()`) and the toolchain version. Use when packaging Rust with Nix or changing how it compiles.
+---
+
+# Rust builds
+
+The conventions flake's `overlays.rust` holds the shared toolchain and
+settings. `flakeModules.rust` applies it to the workspace's crate2nix
+packages and checks, so a repository picks up changes with
+`nix flake update conventions`. Elsewhere (a NixOS module, a package
+function of the host's `pkgs`, a project flake with sources of its own):
+`rustPkgs = pkgs.extend conventions.overlays.rust`, then
+`rustPkgs.crate2nixWorkspace { root = ./.; }` (below),
+`rustPkgs.crate2nixMembers ./.` for the packages alone, or
+`rustPkgs.rustToolchainPlatform.buildRustPackage { ... }`.
+
+## Which rustc
+
+| What | How |
+|---|---|
+| A nixpkgs package, unpatched (`pkgs.ripgrep`) | Leave it alone: it comes from the binary cache. |
+| A program we build with cargo (patched or vendored upstream) | `pkgs.rustToolchainPlatform.buildRustPackage` (overlay): our rustc, nixpkgs' `rustPlatform` API. |
+| Our own workspace | crate2nix: `pkgs.crate2nixWorkspace { root; }` (overlay) or `flakeModules.rust`. |
+
+Never override `pkgs.rustc`, `pkgs.cargo` or `pkgs.rustPlatform`: every
+Rust package of nixpkgs would be rebuilt instead of taken from the cache.
+
+## Linker
+
+Since Rust 1.90, rustc links `x86_64-unknown-linux-gnu` with its bundled
+rust-lld (`cc -fuse-ld=lld -B <sysroot>/lib/rustlib/<target>/bin/gcc-ld`).
+That skips the ld wrapper of nixpkgs' `cc`, which adds a RUNPATH entry for
+each library it links from the Nix store: binaries linking openssl, Nix's
+libraries, jemalloc, ... then fail to start ("cannot open shared object
+file"). The conventions' toolchain (`pkgs.rustToolchain`, the dev shell's)
+wraps `gcc-ld/ld.lld` with nixpkgs' `ld-wrapper.sh` on Linux, as
+oxalica/rust-overlay does, so rust-lld stays the linker and RUNPATH is
+right. Check `rust-linker` tests both crate2nix and `buildRustPackage`.
+Drop the wrapper (`nix/flake-modules/rust-toolchain.nix`) once fenix wraps
+it itself (nix-community/fenix#258).
+
+aarch64-linux links with `cc`'s ld and macOS with ld64, both wrapped by
+nixpkgs. Do not work around it with `-Clinker-features=-lld
+-Clink-self-contained=-linker`: GNU ld links slower, and the flags are
+stable only on `x86_64-unknown-linux-gnu`.
+
+## crate2nix (`buildRustCrate`)
+
+`buildRustCrate` builds one derivation per crate and ignores Cargo's
+`[profile]`s:
+
+- `release = true` (Cargo.nix's default): `-C opt-level=3`; `false`:
+  `-C debuginfo=2` at opt-level 0.
+- `-C codegen-units=` from the crate's `codegenUnits`, else
+  `defaultCodegenUnits` (a `buildRustCrate.override` argument, default 1).
+- `extraRustcOpts` come after these flags, and rustc takes the last
+  `-C opt-level`. `extraRustcOptsForBuildRs` is for `build.rs`,
+  `extraRustcOptsForProcMacro` replaces `extraRustcOpts` for proc macros.
+- No `-C lto` and no `-C embed-bitcode=no`: rlibs carry bitcode, so
+  `-C lto=thin` on a binary does cross-crate LTO. Without it there is no
+  LTO at all (one codegen unit has no local ThinLTO either).
+
+The overlay's `buildRustCrate` builds with `pkgs.rustToolchain` and applies
+`pkgs.rustLocalCrateSettings` to local crates, those whose `src` is not a
+derivation: the workspace and path dependencies (crate2nix writes
+`lib.cleanSourceWith`). Their sources lose their Markdown files, so a README
+change leaves them cached and copies of the sources without Markdown
+give the same derivations; a crate that reads its README
+(`include_str!`) sets its `src` in `crateOverrides`, which apply after that.
+The default lint source (`checks/rust-source.nix`) leaves out Markdown too.
+Registry crates (`fetchurl`, with `sha256`) and git crates (`fetchgit`)
+keep nixpkgs' defaults.
+
+Measured on a web service (one crate of 8k lines, 261 dependencies) and a
+serde_json loop, on 18 cores (Nix `cores = 0`, `max-jobs = 18`):
+
+- Local crates: 16 codegen units. Rebuilding only the service's crate:
+  77 s -> 13 s; the serde loop runs ~10% slower.
+- Dependencies: one codegen unit. With 16 the full build took 200-235 s
+  instead of 170-180 s (the parallel jobs already fill the cores) and the
+  binary was 15% bigger.
+- `optLevel = null` (3): 2 saves ~1 s per rebuild, 1 makes the serde loop
+  13% slower.
+- `lto = null`: `"thin"` (binaries of local crates) doubles the rebuild
+  (13 s -> 25 s) for a 5% faster loop and a 3% smaller binary.
+
+Change them with an overlay after `overlays.rust`:
+`rustLocalCrateSettings = prev.rustLocalCrateSettings // { lto = "thin"; }`.
+
+Per crate, through the arguments of `Cargo.nix`
+(`import ./Cargo.nix { inherit pkgs; ... }`):
+
+- `defaultCrateOverrides`: `{ <crate name> = attrs: { ... }; }` merged
+  into that crate's attributes (`codegenUnits`, `extraRustcOpts`,
+  `nativeBuildInputs`, `release`, ...). Start from
+  `pkgs.defaultCrateOverrides //`, which holds the overrides for `-sys`
+  crates.
+- `buildRustCrateForPkgs = pkgs: crate: pkgs.buildRustCrate (crate // ...)`
+  for a rule over all crates.
+- `release = false` for a debug build of everything.
+- `crate-config.nix` next to `Cargo.nix`, if present, is passed as
+  `crateConfig`.
+
+## Workspaces (`pkgs.crate2nixWorkspace`)
+
+`pkgs.crate2nixWorkspace { root; crateOverrides; testCrateOverrides;
+lints; lockFile; timeRustc; repository; }` reads `root/Cargo.nix` (and `Cargo.toml`,
+`Cargo.lock`) and returns:
+
+| Attribute | What |
+|---|---|
+| `members` | `{ <member> = package; }` (what `crate2nixMembers` returns). |
+| `binary { package; pname ? package; }` | The member's package, the same derivation as in `members`, with `meta.mainProgram` merged in; a variant made with `override` or `overrideAttrs` keeps the name. |
+| `test <member> { inputs ? [ ]; env ? { }; }` | The member's unit and integration tests, run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. |
+| `clippy <member>` | The member's lib, bins and tests compiled with clippy-driver, the `[workspace.lints]` of `Cargo.toml` (`lints`) and `-D warnings`, at `-C opt-level=0` (lints run before code generation, and nothing runs the output); nixpkgs 26.11 and later (`clippySupported`). |
+| `cargoNixCurrent` | Fails when `Cargo.nix` does not list the packages of `Cargo.lock`, by name and version. |
+| `checks { testInputs ? { }; tests ? true; clippy ? clippySupported; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member, and `cargo-nix`. |
+| `lint { src; sourceRoot ? null; withClippy ? !clippySupported; }` | `checks/rust-lint.nix`: rustfmt, cargo deny and, with `withClippy`, clippy with cargo; `pkgs.rustLintToolchain`. |
+
+Tests and clippy build the members with the packages' release settings
+plus `-C debug-assertions=on -C overflow-checks=on`, what `cargo test`'s
+dev profile checks, and with `CARGO_MANIFEST_DIR` set to the crate's
+source in the store: a test that reads a fixture through
+`env!("CARGO_MANIFEST_DIR")` finds it in the derivation that runs the
+tests, also without Nix's sandbox (the CI runners), where the build
+directory of the compile is gone by then. `crateOverrides` apply to everything,
+`testCrateOverrides` on top of them to the test and clippy graphs (a
+member's `src` with the README a test reads). Every dependency of a test
+or clippy graph is the derivation of the package, so the dependencies
+compile once; the member itself, and a member it depends on, compiles
+again with the test flags. A registry dependency differs only where the
+dev-dependencies change its features, as with cargo.
+
+The clippy derivation compiles with `pkgs.rustLintToolchain`, the
+toolchain with clippy, for rustc and clippy-driver both, so clippy-driver's
+sysroot is the rustc it wraps. The dependencies' rlibs come from
+`pkgs.rustToolchain`; both toolchains hold fenix's one rustc component, so
+they link. `flakeModules.rust` sets both to its own toolchain. On a stable
+nixpkgs, `buildRustCrate` has no clippy: `lint { withClippy = true; }`
+lints with cargo, as `flakeModules.rust` does there.
+
+`timeRustc = true` (default false) replaces the rustc buildRustCrate
+uses in the packages, tests and clippy derivations (its `rustc`, and a
+crate's own `rust`, clippy's) with the same toolchain whose `bin/rustc` is
+a small std-only Rust program (`flake-modules/rustc-timed.rs`, built with
+the toolchain's rustc). It runs the real rustc, and after each compile it
+prints one line to stderr, which lands in the build log:
+
+```
+@tb-rustc {"crate":"greet","type":"lib","wall":0.044,"user":0.027,"system":0.017,"maxrss_kb":99152,"blocks_in":0,"blocks_out":0}
+```
+
+`crate` is `--crate-name` (`build_script_build` for a build script),
+`type` the `--crate-type`s joined by commas, `test` with `--test`,
+`build-script` for a build script; wall and CPU seconds, peak memory in
+KiB, blocks read and written (`getrusage` of the children, so rustc and
+the linker it runs: user and system time include linking, peak memory is
+the larger of rustc and the linker; blocks are mostly 0: the page cache
+serves them). The probes that build scripts compile (autocfg's
+`probe0`, ...) print lines too. Calls without `--crate-name` (`rustc -vV`)
+are not timed. rustc's output and exit code stay (128 + the signal when a
+signal ends it). buildRustCrate maps the timed toolchain's path to
+`/rustc`; the program maps the real one the same way. For a toolchain
+without rust-src the outputs are the same bytes (check `rust-timed`). The
+remap of the real toolchain matters only with rust-src: no check covers
+it, but a binary built with `flakeModules.rust`'s toolchain (which has
+rust-src) was compared by hand, timed and untimed (sysv-shm-gc: the same
+bytes). Every crate's derivation changes, so turning it on rebuilds the
+workspace once. clippy-driver is not timed:
+the linted crate's lib and binaries are missing, its dependencies and
+test harnesses are there. A CI step that reads the build logs can turn
+the lines into records of compile times.
+
+### Source paths (`repository`)
+
+buildRustCrate compiles in the crate's directory with relative paths, so
+`file!()` (panic locations, tracing's call sites, debug info) is
+`src/main.rs` in every crate; its remap of the build directory does not
+touch them. `repository = { root = ./.; url =
+"https://github.com/<owner>/<repo>"; }` (default null: no change) makes
+`file!()`:
+
+- of a local crate, the path relative to `root`:
+  `app/crates/web/src/main.rs`. Local is a crate whose `src` is a path
+  or made from one (`origSrc` of `lib.cleanSourceWith` and
+  `lib.fileset.toSource`): crate2nix's members and path dependencies, and
+  a `crateOverrides` `src` of that kind. Evaluation fails when one is not
+  below `root`. Its Cargo.toml must be at the top of that source (or at
+  its `workspace_member`): its build fails where buildRustCrate builds it
+  elsewhere (a `src` rooted above the crate with `workspace_member =
+  null`), since its path would be wrong.
+- of any other crate (crates.io, git, a `src` that is a derivation),
+  `/<name>-<version>/src/de.rs`: absolute, so that nothing that turns paths
+  into links to the repository takes it for a file there.
+
+Local crates also get `TWOBLINKS_REPOSITORY_URL` (`url`) and
+`TWOBLINKS_CRATE_PATH` (their directory relative to `root`) in their
+build's environment, for `option_env!`.
+
+It is a crateOverride of every crate, after the crate's own (its final
+`src` decides), the same in all three graphs, so that they still share the
+dependencies' derivations. In `preConfigure` it appends one
+`--remap-path-prefix=<entry>=<dir>/<entry>` per top-level entry of the
+crate's source (`src`, `tests`, `build.rs`, a `lib.rs` at the top and its
+sibling modules) to `EXTRA_RUSTC_FLAGS`, which buildRustCrate passes to
+every rustc call but the build script's. rustc matches the prefix by
+path components, so `src` covers `src/a/b.rs`. Never a remap of the empty
+prefix: it matches the absolute paths too and, given last, overrides the
+remap of the build directory. Entries with characters other than letters,
+digits and `._+-` keep their paths (buildRustCrate splits the flags into
+words). Every crate's derivation changes, so turning it on rebuilds the
+workspace once. Check `rust-crate2nix-repository` (`rust-overlay`) builds
+the fixture with it and prints the paths.
+
+A project flake whose sources need shaping (here: a crate of a sibling
+project by path, the web UI next to a crate, a README only for
+the tests that read it):
+
+```nix
+ws = rustPkgs.crate2nixWorkspace {
+  root = ./.;
+  crateOverrides = {
+    ingest = _: { src = crateSource { dir = ./crates/ingest; readme = false; }; };
+    shared = _: { src = crateSource { dir = ../shared/crates/shared; readme = false; }; };
+  };
+  testCrateOverrides.ingest = _: { src = crateSource { dir = ./crates/ingest; readme = true; }; };
+};
+packages.app-web = ws.binary { package = "web"; pname = "app-web"; };
+checks = ws.checks { testInputs.web = [ pkgs.cacert pkgs.postgresql ]; } // {
+  # The lint's source is rooted at the repository: `shared` is a path dependency.
+  rust-lint = ws.lint { src = repoSource; sourceRoot = "source/app"; };
+};
+```
+
+With `flakeModules.rust`, the same through `conventions.rust.workspace`:
+`crateOverrides`, `testCrateOverrides`, `testInputs` (every test),
+`crateTestInputs.<member>`, `crate2nixTests`, `crate2nixClippy`,
+`timeRustc`, `repository` (the workspace is then read from
+`root` + `conventions.projectPath`, which must be `conventions.src`'s
+files) and `cargoTest` (the cargo `rust-test` check; only it runs doc
+tests).
+
+## cargo (`buildRustPackage`)
+
+Upstream's `[profile.release]` applies; cargo's default is opt-level 3,
+16 codegen units and ThinLTO within each crate. Environment variables
+override it, e.g. `env.CARGO_PROFILE_RELEASE_LTO = "thin"` for cross-crate
+LTO: the service builds in 16 s instead of 14 s, the serde loop runs 4%
+faster. Not worth it by default. (cargo builds it about ten times faster
+than crate2nix from scratch; crate2nix caches each crate.)
+
+## Build directory
+
+Binaries hold source paths: panic locations, `file!()`, C's `__FILE__`
+and debug info. The vendored crates and `OUT_DIR` are below the build
+directory, which is `/build` in Nix's sandbox and a new directory in every
+build without it (macOS, Linux builders with `sandbox = false`:
+`/nix/var/nix/builds/nix-<pid>-<random>`). An input-addressed path then has
+different bytes on different machines, and a consumer that hashes them
+again fails, e.g. nix2container ("Digest did not match").
+
+- cargo: the overlay's `rustToolchainPlatform` brings
+  `pkgs.rustBuildDirHook` (through its `cargoSetupHook`). It maps the build
+  directory to `/build`: `--remap-path-prefix` in a
+  `[target.'cfg(all())']` table of `$NIX_BUILD_TOP/.cargo/config.toml`
+  (cargo joins it with nixpkgs' `[target.<host>]` flags and those of the
+  project; `RUSTFLAGS` would replace them all), `-ffile-prefix-map` in
+  `NIX_CFLAGS_COMPILE` and, on macOS, ld64's `-oso_prefix` (the object
+  paths of the debug map go into `LC_UUID`). A `RUSTFLAGS` attribute of
+  the derivation gets the remap appended; a build that exports `RUSTFLAGS`
+  in a phase appends `$rustBuildDirFlags` itself.
+- A cargo build with a toolchain of its own (wasm targets, nixpkgs'
+  `rustPlatform`): `nativeBuildInputs = [ pkgs.rustBuildDirHook ]`.
+- crate2nix: nixpkgs' `buildRustCrate` passes
+  `--remap-path-prefix=$NIX_BUILD_TOP=/` itself; check `rust-overlay`
+  asserts both. The crate's own sources are relative paths, which it does
+  not touch (`repository` above).
+- cargo hashes the absolute path of a path dependency outside the
+  workspace (`path = "../other/crates/x"`) into that crate's `-C metadata`,
+  and so into the symbol names of it and every crate above it; the remap
+  does not help. In `postPatch`, copy it below the workspace
+  (`cp -r ../other .other`), point the dependency there and add
+  `exclude = [".other"]` to `[workspace]`.
+- The remap covers source paths, not values: `env!("CARGO_MANIFEST_DIR")`
+  (buildRustCrate and cargo set it to a directory below the build
+  directory) puts the path into the crate as a string, and into its crate
+  hash, which every crate built on it names. Two builds of such a crate
+  without the sandbox do not fit together: rustc refuses the crate above
+  ("can't find crate", E0463) when a cache serves one build's crate and the
+  other's dependency. Only the sandbox's fixed `/build` makes them equal,
+  so Linux builders that push to a shared cache build in it.
+
+Check it by building twice without the sandbox (macOS, or
+`--option sandbox false`): `nix build --rebuild` fails ("may not be
+deterministic") when the bytes differ, and `strings` shows the build
+directory.
+
+## Cargo profiles (dev shell, `rust-test`)
+
+The `rust-workspace` template's `Cargo.toml` sets
+`[profile.dev] debug = "line-tables-only"` and
+`[profile.dev.package."*"] debug = false`: a fresh `cargo test` of the
+service compiles in 26 s instead of 29 s. Optimizing dev builds
+(`opt-level = 1`, dependencies 2) took 100 s and did not make its tests
+faster (21 s either way, they wait on servers); use it only for tests that
+compute a lot. Generic code from dependencies is compiled in the calling
+crate, at that crate's opt-level.
+
+## Toolchain version
+
+The conventions flake's locked `fenix` is the source: its latest stable
+is the dev shell's rustc, `pkgs.rustToolchain`, and through
+`conventions.inputs` that of every repository. `rust-toolchain.toml` (for
+rustup) repeats the version; the `rust-toolchain` check fails when they
+differ. A lock update that brings a new Rust release therefore also needs
+`channel` in the template's `rust-toolchain.toml` (the conventions repo
+links it), and each workspace that follows the lock updates its
+`rust-toolchain.toml` in the same change (in a monorepo: all of them in
+the lock update's pull request). `flake-update` does not edit it.
+
+fenix's `fromToolchainFile` would turn this around, but each repository
+would then pin its own version, and pure evaluation needs the hash of each
+release's manifest.

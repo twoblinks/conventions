@@ -1,0 +1,9 @@
+[package]
+name = "flat"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# At the top, as some crates of crates.io (jiff-tzdb, fnv).
+[lib]
+path = "lib.rs"

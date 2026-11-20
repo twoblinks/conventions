@@ -1,0 +1,9 @@
+.direnv/
+result
+result-*
+target/
+.worktrees/
+.claude/worktrees/
+.scratch/
+.venv/
+__pycache__/

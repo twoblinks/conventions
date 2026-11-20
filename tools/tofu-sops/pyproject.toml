@@ -1,0 +1,33 @@
+[project]
+name = "tofu-sops"
+version = "0.6.0"
+description = "Run OpenTofu with an encrypted state whose passphrase is kept in sops"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["boto3>=1.36", "gitjj", "keyring>=25", "rich>=13"]
+
+[project.scripts]
+tofu-sops = "tofu_sops.cli:main"
+
+[tool.uv.sources]
+gitjj = { workspace = true }
+
+[dependency-groups]
+dev = ["moto[server]>=5", "pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "PL", "RUF"]
+ignore = [
+  # subprocess with argument vectors of our own is the point of this tool.
+  "S603",
+  "S607",
+  "PLR2004",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "PLR0913"]

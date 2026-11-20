@@ -1,0 +1,17 @@
+#compdef asession
+# asession NAME [AGENT] (asession.py): NAME is a jj workspace or a named
+# window of this tmux session (not one that automatic-rename names; iTerm2's
+# tabs are not completed), AGENT a command such as claude, claude-<account>
+# or codex.
+local -a names agents
+local expl
+if (( CURRENT == 2 )); then
+	names=(${(f)"$(command jj workspace list -T 'name ++ "\n"' 2>/dev/null)"})
+	[[ -n ${TMUX-} ]] && names+=(${${(M)${(f)"$(tmux list-windows -F '#{automatic-rename} #{window_name}' 2>/dev/null)"}:#0 *}#0 })
+	_wanted names expl name compadd -- ${(u)names}
+elif (( CURRENT == 3 )); then
+	agents=(${(k)commands[(I)(claude|codex)(|-*)]} ${(k)functions[(I)(claude|codex)(|-*)]})
+	# claude-accounts' helpers, not agents.
+	agents=(${agents:#(claude-account|claude-default)})
+	_wanted agents expl agent compadd -- ${(u)agents}
+fi

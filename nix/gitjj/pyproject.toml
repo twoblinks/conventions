@@ -1,0 +1,26 @@
+[project]
+name = "gitjj"
+version = "0.1.0"
+description = "Git and jj behind one interface, for tools that commit and push"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "PL", "RUF"]
+ignore = [
+  # subprocess with argument vectors of our own is the point of this library.
+  "S603",
+  "S607",
+  "PLR2004",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]

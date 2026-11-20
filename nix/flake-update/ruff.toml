@@ -1,0 +1,9 @@
+line-length = 100
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "PL", "RUF"]
+ignore = [
+  # subprocess with argument vectors of our own is the point of this tool.
+  "S603",
+  "S607",
+]

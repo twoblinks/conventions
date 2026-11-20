@@ -1,0 +1,10 @@
+# Files that evaluating conventions/nix/ never reads, taken out of its copy
+# and those of the flakes that take it as an input (by a CI that copies
+# the sources of flakes):
+# its documentation, also the rules and skills, which `conventions sync`
+# reads from a checkout at run time, so a change to them alone skips the
+# checks of nearly every flake.
+globs = [
+  "../**/*.md",
+  "!../tools/tofu-sops/README.md", # pyproject.toml's readme, in the package
+]

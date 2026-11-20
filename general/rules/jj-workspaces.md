@@ -1,0 +1,24 @@
+# jj workspaces
+
+Make changes in a jj workspace of your own, not in the repository's default
+working copy or a git worktree: the user and other agents work there, and
+jj keeps concurrent workspaces apart.
+
+In a colocated jj workspace, commit, rebase and push with jj; git is fine
+for inspection. For pushes and bookmark deletion in a shared repository,
+read [the workflow](../../docs/jj.md#workflow).
+
+- Create it under `.worktrees/` (ignored, rule `text-files`):
+  `jjx wt <topic> -r <base>`, as a Bash call of its own (Claude Code's
+  sandbox runs only that form outside it, skill `claude-sandbox`). It
+  prints the directory. Without jjx: `jj workspace add --name <topic> -r
+  <base> .worktrees/<topic>`. jj 0.46 or later (the dev shell's) makes it
+  colocated, with a `.git` file; tools need that. Then run every command
+  there, including `direnv allow`.
+- A git repository without `.jj`, or a jj workspace without `.git`: enter
+  its dev shell once (it colocates, see the `jj` flake module) or run
+  `jj git init --colocate` / `jj git colocation enable`.
+- When the work is merged: `jjx wr <topic>` (forgets it and deletes the
+  directory; without jjx, `jj workspace forget <topic>` and delete it).
+- Cleaning up the repository (merged changes, conflicted bookmarks, other
+  workspaces): skill `jj-cleanup`.

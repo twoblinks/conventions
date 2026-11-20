@@ -1,0 +1,13 @@
+{
+  "name": "conventions",
+  "owner": {
+    "name": "twoblinks"
+  },
+  "plugins": [
+    {
+      "name": "general",
+      "source": "./general",
+      "description": "General coding conventions: skills."
+    }
+  ]
+}

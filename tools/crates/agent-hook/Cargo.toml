@@ -1,0 +1,17 @@
+[package]
+name = "agent-hook"
+description = "Claude Code PreToolUse hook: points agents to the forms of commands and files the conventions expect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+clap.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

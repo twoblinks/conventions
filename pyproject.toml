@@ -1,0 +1,4 @@
+# uv workspace of the Python projects, so that one .venv at the root serves
+# IDEs (rule `python`). flake-update (nix/flake-update) is a script outside it.
+[tool.uv.workspace]
+members = ["nix/gitjj", "tools/tofu-sops"]

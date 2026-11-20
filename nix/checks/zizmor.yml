@@ -1,0 +1,14 @@
+# zizmor configuration of the check `lint-workflows`, unless the repository
+# has its own `.github/zizmor.yml`.
+rules:
+  # Actions are referenced by version tag, or by branch for our own.
+  unpinned-uses:
+    config:
+      policies:
+        "*": ref-pin
+  # Local actions stay `./.github/actions/<name>`.
+  self-repository:
+    disable: true
+  # Reusable workflows of the same organization get the caller's secrets.
+  secrets-inherit:
+    disable: true

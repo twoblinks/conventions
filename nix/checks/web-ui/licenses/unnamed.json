@@ -1,0 +1,6 @@
+{
+  "packages": {
+    "": { "name": "fixture" },
+    "node_modules/unnamed": { "version": "1.0.0" }
+  }
+}

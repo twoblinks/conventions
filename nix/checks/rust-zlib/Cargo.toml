@@ -1,0 +1,9 @@
+[package]
+name = "rust-zlib"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "rust-zlib"
+path = "src/main.rs"

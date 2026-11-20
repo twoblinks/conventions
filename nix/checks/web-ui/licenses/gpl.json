@@ -1,0 +1,6 @@
+{
+  "packages": {
+    "": { "name": "fixture" },
+    "node_modules/a": { "version": "1.0.0", "license": "MIT AND GPL-3.0-only" }
+  }
+}
