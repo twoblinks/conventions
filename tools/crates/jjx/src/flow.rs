@@ -72,8 +72,7 @@ pub(crate) fn push(tools: &Tools, name: Option<&str>) -> Result<String, String> 
 fn branch_prefix(tools: &Tools) -> String {
     tools
         .var("CONVENTIONS_BRANCH_PREFIX")
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|p| p.to_string_lossy().into_owned())
 }
 
 /// `jj pr`: push the change on its own bookmark and open a pull request

@@ -218,8 +218,7 @@ fn subdir(tools: &Tools) -> PathBuf {
     match (current, root) {
         (Ok(current), Ok(root)) => current
             .strip_prefix(&root)
-            .map(Path::to_path_buf)
-            .unwrap_or_default(),
+            .map_or_default(Path::to_path_buf),
         _ => PathBuf::new(),
     }
 }
