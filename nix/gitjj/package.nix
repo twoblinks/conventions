@@ -3,7 +3,8 @@
 # and the linters: the checks `gitjj` and `gitjj-jj-nixpkgs`
 # (modules/jujutsu.nix); the package of the dev shells' tools is built
 # without, so that a failing test breaks no shell. Call it with
-# `python3.pkgs.callPackage`.
+# `python3.pkgs.callPackage`. Depot's ci/uv-locks.py (TESTS) runs the
+# tests with uv.lock's packages too.
 {
   lib,
   withTests ? false,

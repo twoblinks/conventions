@@ -22,7 +22,8 @@
         };
       };
       # The tests: the package built again, with them (package.nix says why
-      # the dev shells' build has none).
+      # the dev shells' build has none). Depot's ci/uv-locks.py (TESTS)
+      # runs them with uv.lock's packages too.
       checks.tofu-sops-test = config.packages.tofu-sops.overridePythonAttrs {
         pname = "tofu-sops-test";
         doCheck = true;
