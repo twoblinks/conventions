@@ -14,6 +14,7 @@ tofu-sops apply                # any tofu command and its arguments
 tofu-sops check                # `tofu plan`: exit 0 when nothing would change, 2 when something would
 tofu-sops status               # passphrase, credentials, state, lock or commit
 tofu-sops credentials          # provider tokens: environment, keyring or missing
+tofu-sops events               # recorded runs: the queue, the last results
 ```
 
 It works in the project root: the nearest directory, from the working
@@ -231,6 +232,126 @@ keys; check the date). With a `[state]` table or a remote backend,
 tofu-sops ignores a `terraform.tfstate` in the directory: after `init
 -migrate-state` it is left over (`status` asks to remove it), and before
 the first `init` it is not the state.
+
+## Recording runs
+
+With an `[events]` table in `<dir>/tofu-sops.toml`, tofu-sops records each
+tofu process it starts, and the state after a run that can change it, as
+OpenTelemetry log records (OTLP/HTTP, protobuf). Without the table nothing
+is recorded; `TOFU_SOPS_EVENTS=off` turns it off for one shell.
+
+```toml
+[events]
+# OTLP/HTTP logs endpoint (protobuf). What cannot be sent waits in the queue.
+otlp_logs_url = "http://127.0.0.1:4318/v1/logs"
+# Optional: a netrc file whose entry for the URL's host gives a bearer token
+# (`password`). `~` and `$VARS` expanded.
+netrc = "~/.netrc"
+
+# Optional: attribute values recorded per resource type. Only names listed
+# here; no wildcards.
+[events.attributes]
+hcloud_server = ["name", "server_type", "location", "ipv4_address", "status"]
+```
+
+```sh
+tofu-sops events               # recording on or off, queue, rejected, dropped, last success and error
+tofu-sops events send          # send the queue now, in the foreground
+```
+
+`status` shows how many requests wait.
+
+### What is recorded
+
+Every record has the resource attributes `service.name` = `tofu-sops` and
+`host.name`, no body, and its kind in `event.name` (and the record's event
+name).
+
+- **`tofu.run.started`**, written before tofu starts, and
+  **`tofu.run.finished`**, after it exits (adds `tofu.exit_code` and
+  `tofu.duration_ms`). One pair per tofu process: an automatic `init` and
+  each attempt of `check` are runs of their own, with the command's id as
+  `tofu.run.parent_id`. A started run without a finished one was killed.
+  Attributes: `tofu.run.id`, `tofu.command`, `tofu.args` (a JSON list,
+  see [Secrets](#secrets)), `tofu.started_at`, `tofu.project` (relative to
+  the repository root), `tofu.dir`, `tofu.workspace`, `tofu.backend` (with
+  s3 also `tofu.backend.bucket` and `tofu.backend.key`, never the
+  endpoint), `vcs.commit`, `vcs.dirty` (tracked files only), `vcs.branch`
+  (git's branch, or jj's bookmarks on `@-`), `vcs.origin`, `user.name`,
+  `tofu.version`, `tofu_sops.version`. The `vcs.*` values are read with
+  `jj --ignore-working-copy` (no snapshot, no lock) or `git status
+  --untracked-files=no`, 2 s each at most, and left out when that fails.
+- **`tofu.state`**, after `apply`, `destroy`, `import`, `refresh`,
+  `taint`, `untaint`, `state mv|rm|push|replace-provider` and `init
+  -migrate-state`, whatever their exit code: the run's id, the
+  configuration's attributes, `tofu.state.lineage`, `.serial`, `.digest`
+  and `.read_at`.
+- **`tofu.resource`**, one per resource instance of that state:
+  `tofu.state.digest`, `tofu.resource.address`, `.mode`, `.type`,
+  `.provider`, `.digest` (all its attributes), `.attribute_digests` (JSON:
+  top-level attribute name to digest), `.values` (JSON: the allowlisted
+  values) and `.values_dropped` (allowlisted values left out).
+
+Identifiers: a run is `tbtf1-` and 128 random bits; a digest `tbtd1-` and
+a 32-byte keyed BLAKE3 hash, both in Crockford Base32 (lowercase). The key
+is `blake3.derive_key("tofu-sops 2026-11 state digest v1", passphrase)`.
+The hashed input is length-prefixed fields (8 bytes big-endian, then the
+bytes): the domain (`state`, `resource` or `attribute`), the configuration
+(backend type with bucket and key, or with project and directory; then the
+workspace), the address, the attribute name and the value as RFC 8785
+JSON. So equal values of different resources or attributes have different
+digests, and without the passphrase a digest says nothing about a value.
+
+### Secrets
+
+Allowlists, not redaction, decide what is recorded:
+
+- **Arguments**: the subcommand, flags without a value, the values of
+  `-target`, `-replace`, `-var-file`, `-lock-timeout`, `-parallelism`,
+  `-out` and `-state`, and the addresses of `state mv`, `state rm`,
+  `taint`, `untaint` and `import` (its first argument). Any other argument
+  (`-var`, `-backend-config`, an import's ID, anything unknown) is
+  `<redacted>`, and so is a kept one that looks like a secret (below).
+- **State**: only digests, and the values `[events.attributes]` names.
+  Such a value is kept only if it is a string, number or bool, tofu does
+  not mark it sensitive, it has at most 1024 characters and it is no
+  private key, JWT, token with a known prefix (`ghp_`, `github_pat_`,
+  `glpat-`, `xox`, `sk-`, `AKIA`, `AGE-SECRET-KEY-`) or URL with user info.
+  The patterns miss tokens without a prefix: the allowlist is what keeps
+  them out. Outputs, instances' `private` data and check results are not
+  read.
+- **URLs** (`vcs.origin`) lose user info, query and fragment.
+- Never recorded: the environment, tofu's output, the passphrase,
+  credentials, the backend's endpoint, plan files.
+
+### Queue and sending
+
+Recording never blocks or fails tofu: it runs with Ctrl-C ignored, a
+failure is one line on stderr, and the exit code is tofu's. Before tofu
+starts, the started record goes to the queue (a local file); after tofu
+exits, the finished one, and tofu-sops starts a worker in a session of its
+own, with its output closed, and does not wait for it.
+
+The worker gets its input on stdin (at most 8 KiB, written without
+blocking): where to send, and after a state-changing run what `tofu state
+pull` needs: the passphrase, the `[state] sops_env` variables, the `AWS_*`
+and `TF_*` variables tofu ran with (not `TF_VAR_*` but the passphrase, not
+`TF_TOKEN_*` or `TF_CLI_ARGS*`), `PATH`, `HOME` and the locale. Its own
+environment is `PATH`, `HOME` and the locale. It runs `tofu state pull`
+(60 s at most), queues the state's records, then sends the queue.
+
+- **Queue**: `$XDG_STATE_HOME/tofu-sops/events/` (default
+  `~/.local/state/tofu-sops/events/`, mode 0700), one file per OTLP
+  request of at most 1 MiB and 500 records. At most 10 000 files, 100 MiB
+  and 30 days; beyond, the oldest go, counted as dropped.
+- **Sending**: one sender at a time (`flock` on the queue's `.lock`); a
+  worker that does not get the lock leaves its files to the holder, which
+  looks at the queue again before it lets go, and tries the lock once more
+  after, if files came meanwhile. Oldest first, 10 s per request, 120 s in
+  all. A 2xx deletes the file; 400, 413 and 415 move it to `rejected/`
+  (kept, counted, within the same limits); any other answer or a
+  connection error ends the round, and the file waits for the next run or
+  `events send`. A file is the same bytes each time it is sent.
 
 ## Nix
 
