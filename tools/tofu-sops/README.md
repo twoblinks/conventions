@@ -273,9 +273,12 @@ name).
   `tofu.duration_ms`). One pair per tofu process: an automatic `init` and
   each attempt of `check` are runs of their own, with the command's id as
   `tofu.run.parent_id`. `check` is a run too (command `check`, its exit
-  code), and so is a command whose automatic `init` failed (the init's
-  exit code; tofu did not run it): every parent is recorded. A started
-  run without a finished one was killed.
+  code), and so is a command for which tofu did not run, because its
+  automatic `init` failed or tofu-sops stopped before it: its
+  `tofu.exit_code` is `-1`. Every parent is recorded: a start record that
+  failed is written again afterwards (with the time the run started),
+  and after a state-changing command that ran, its state is still read.
+  A started run without a finished one was killed.
   Attributes: `tofu.run.id`, `tofu.command`, `tofu.args` (a JSON list,
   see [Secrets](#secrets)), `tofu.started_at`, `tofu.project` (relative to
   the repository root), `tofu.dir`, `tofu.workspace`, `tofu.backend` (with
@@ -330,7 +333,9 @@ Allowlists, not redaction, decide what is recorded:
   (its first argument). The values of other known flags (`-var`,
   `-backend-config`, `-state-out`, `-backup`, `-generate-config-out`, ...)
   are `<redacted>`, as are an import's ID, an unknown `-flag=value` as a
-  whole and a kept value that looks like a secret (below).
+  whole and a kept value that looks like a secret (below). After an
+  unknown flag of one of these address commands, every argument is
+  `<redacted>`: the flag may take the next one as its value.
 - **State**: only digests, and the values `[events.attributes]` names.
   Such a value is kept only if it is a string, number or bool, tofu does
   not mark it sensitive, it has at most 1024 characters and it is no

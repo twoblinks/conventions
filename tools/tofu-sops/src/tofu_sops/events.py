@@ -110,6 +110,9 @@ BOOLEAN_FLAGS = frozenset(
         "no-color",
         "json",
         "compact-warnings",
+        "dry-run",
+        "allow-missing",
+        "ignore-remote-version",
     }
 )
 # Options before the subcommand (`tofu -chdir=dir plan`).
@@ -287,10 +290,15 @@ def redact_args(args: list[str]) -> list[str]:
     positional = 0
     rest = args[used:]
     i = 0
+    unknown = False
     while i < len(rest):
         arg = rest[i]
         key, value = _flag(arg)
-        if key is not None:
+        if unknown:
+            # After an unknown flag of an address command: it may take the
+            # next argument as its value, which is no address.
+            out.append(REDACTED)
+        elif key is not None:
             if value is not None:
                 out.append(_redact_flag(arg))
             elif key in KEPT_VALUES or key in REDACTED_VALUES:
@@ -302,6 +310,8 @@ def redact_args(args: list[str]) -> list[str]:
                     i += 1
             else:
                 out.append(arg if allowed_value(arg) else REDACTED)
+                known = key in BOOLEAN_FLAGS or key in GLOBAL_FLAGS
+                unknown = command in ADDRESS_COMMANDS and not known
         else:
             positional += 1
             keep = command in ADDRESS_COMMANDS and (
@@ -617,14 +627,17 @@ class Run:
         return socket.gethostname()
 
 
-def start(
+def start(  # noqa: PLR0913 (keyword-only option)
     config: EventsConfig,
     checkout: Checkout,
     args: list[str],
     run_id: str,
     parent_id: str | None,
+    *,
+    late: tuple[str, float] | None = None,
 ) -> Run:
-    """Writes `tofu.run.started` to the queue."""
+    """Writes `tofu.run.started` to the queue. `late`: when and at which
+    `time.monotonic()` the run started, for a record written afterwards."""
     command, _ = command_of(args)
     attrs: dict[str, Value] = {"tofu.run.id": run_id}
     if parent_id:
@@ -632,7 +645,7 @@ def start(
     attrs |= {
         "tofu.command": command,
         "tofu.args": json.dumps(redact_args(args)),
-        "tofu.started_at": timestamp(),
+        "tofu.started_at": late[0] if late else timestamp(),
     }
     attrs |= configuration(checkout)
     vcs, version = read_checkout(checkout.repo)
@@ -649,6 +662,8 @@ def start(
         run_id=run_id,
         attributes=attrs,
     )
+    if late:
+        run.started = late[1]
     run.queue.put([Record("tofu.run.started", attrs)], run.host)
     return run
 

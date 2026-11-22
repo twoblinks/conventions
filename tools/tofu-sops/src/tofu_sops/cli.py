@@ -230,15 +230,19 @@ def run_tofu(  # noqa: PLR0913 (keyword-only options)
     # Ctrl-C reaches tofu too (same process group); wait for it to stop
     # cleanly instead of leaving it behind, e.g. during an apply.
     # Recording runs with Ctrl-C ignored too, and never stops tofu.
-    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
-    try:
-        run = record_start(config, args, run_id or new_run_id(), parent_id)
+    run_id = run_id or new_run_id()
+    with ignored_sigint():
+        late = (events.timestamp(), time.monotonic())
+        run = record_start(config, args, run_id, parent_id)
         code = subprocess.run(
             ["tofu", f"-chdir={config.tofu_dir}", *args], env=env, check=False
         ).returncode
+        RAN[run_id] = code
+        if run is None:
+            # The start record failed: once more, so that the run and the
+            # state after it are recorded all the same.
+            run = record_start(config, args, run_id, parent_id, late=late)
         record_finish(config, run, code, env)
-    finally:
-        signal.signal(signal.SIGINT, previous)
     if backend_type(config.tofu_dir) != "local" or config.remote.remote:
         # The state is not in the file (an old one may still be there,
         # emptied by a migration), or will not be once `init` ran: nothing
@@ -273,31 +277,43 @@ def run_tofu(  # noqa: PLR0913 (keyword-only options)
     return code
 
 
-# The runs of this process whose `tofu.run.started` was written, and the
-# parents named in them: a parent is recorded too (`record_parent`).
+# The runs of this process whose `tofu.run.started` was written, the
+# parents named in them (a parent is recorded too: `record_parent`), and
+# the runs in which tofu ran, with its exit code.
 STARTED: set[str] = set()
 PARENTS: set[str] = set()
+RAN: dict[str, int] = {}
+# `tofu.exit_code` of a run in which tofu did not run: its automatic `init`
+# failed, or tofu-sops stopped before starting it.
+NOT_RUN = -1
 
 
 def record_start(
-    config: Config, args: list[str], run_id: str, parent_id: str | None
+    config: Config,
+    args: list[str],
+    run_id: str,
+    parent_id: str | None,
+    late: tuple[str, float] | None = None,
 ) -> events.Run | None:
-    """`tofu.run.started`, if [events] is on; never raises."""
+    """`tofu.run.started`, if [events] is on; never raises. `late`: the
+    record is written after the run started (`events.start`); a failure is
+    then not reported again."""
     try:
-        if config.events_error and not events.turned_off():
+        if config.events_error and not events.turned_off() and not late:
             console.print(
                 f"[dim]tofu-sops: \\[events] ignored: {escape(config.events_error)}[/]"
             )
         if config.events is None or events.turned_off():
             return None
         checkout = events.Checkout(config.root, config.repo, config.tofu_dir)
-        run = events.start(config.events, checkout, args, run_id, parent_id)
+        run = events.start(config.events, checkout, args, run_id, parent_id, late=late)
         STARTED.add(run_id)
         if parent_id:
             PARENTS.add(parent_id)
         return run
     except BaseException as e:  # never fails tofu
-        events.warn(e)
+        if not late:
+            events.warn(e)
         return None
 
 
@@ -320,15 +336,23 @@ def record_finish(
         events.warn(e)
 
 
-def record_parent(config: Config, args: list[str], run_id: str, code: int) -> None:
-    """Records `run_id` as a run in which tofu did not run (its automatic
-    `init` failed, or tofu-sops stopped before it), if a recorded run names
-    it as its parent and it was not recorded itself; never raises."""
+def record_parent(
+    config: Config,
+    args: list[str],
+    run_id: str,
+    code: int,
+    late: tuple[str, float],
+) -> None:
+    """Records `run_id` with exit code `code`, if a recorded run names it as
+    its parent and its own start record was not written; never raises.
+    `late`: when it started (`events.start`)."""
     if run_id not in PARENTS or run_id in STARTED:
         return
     with ignored_sigint():
-        run = record_start(config, args, run_id, None)
-        record_finish(config, run, code, {}, ran=False)
+        run = record_start(config, args, run_id, None, late=late)
+        # The state is read only if tofu ran; without its environment the
+        # worker records `tofu.state.skipped` (no passphrase).
+        record_finish(config, run, code, {}, ran=run_id in RAN)
 
 
 @contextlib.contextmanager
@@ -428,12 +452,15 @@ def check(config: Config, args: list[str]) -> int:
     check_id = new_run_id()
     code, step = 1, "plan"
     with ignored_sigint():
+        late = (events.timestamp(), time.monotonic())
         run = record_start(config, ["check", *args], check_id, None)
     try:
         code, step = check_attempts(config, args, check_id)
     finally:
         with ignored_sigint():
             record_finish(config, run, code, {}, ran=False)
+        # Its start record failed, an attempt's did not.
+        record_parent(config, ["check", *args], check_id, code, late)
     if code == 0:
         console.print("[green]✓[/] tofu plan: nothing would change.")
     elif code == 2:
@@ -1045,17 +1072,17 @@ def dispatch(config: Config, args: list[str]) -> int:
     if args in (["setup"], ["status"]):
         return setup(config) if args == ["setup"] else status(config)
     run_id = new_run_id()
-    code = 1
+    late = (events.timestamp(), time.monotonic())
     try:
         if needs_init(args):
             code = auto_init(config, parent_id=run_id)
             if code:
                 return code
-        code = run_tofu(config, args, run_id=run_id)
-        return code
+        return run_tofu(config, args, run_id=run_id)
     finally:
-        # The automatic init's parent, when tofu did not run after it.
-        record_parent(config, args, run_id, code)
+        # The automatic init's parent, when its own start record was not
+        # written: tofu did not run for it (NOT_RUN), or its record failed.
+        record_parent(config, args, run_id, RAN.get(run_id, NOT_RUN), late)
 
 
 def main(argv: list[str] | None = None) -> int:

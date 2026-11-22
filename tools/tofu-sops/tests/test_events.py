@@ -299,6 +299,21 @@ def test_crockford_base32() -> None:
         ),
         (["state", "mv", "a.b", "a.c"], ["state", "mv", "a.b", "a.c"]),
         (["state", "rm", "a.b", 'c.d["x"]'], ["state", "rm", "a.b", 'c.d["x"]']),
+        # After an unknown flag of an address command, nothing is kept: the
+        # flag may take a value.
+        (
+            ["state", "rm", "-newflag", "s3cret", "a.b"],
+            ["state", "rm", "-newflag", "<redacted>", "<redacted>"],
+        ),
+        (
+            ["import", "-newflag", "s3cret", "addr", "id"],
+            ["import", "-newflag", "<redacted>", "<redacted>", "<redacted>"],
+        ),
+        (
+            ["state", "mv", "-dry-run", "-lock=false", "a.b", "a.c"],
+            ["state", "mv", "-dry-run", "-lock=false", "a.b", "a.c"],
+        ),
+        (["taint", "-allow-missing", "a.b"], ["taint", "-allow-missing", "a.b"]),
         (["taint", "a.b"], ["taint", "a.b"]),
         (["untaint", "a.b"], ["untaint", "a.b"]),
         (["output", "name"], ["output", "<redacted>"]),
@@ -769,7 +784,8 @@ def test_the_parent_of_a_failed_init_is_recorded(
     assert set(started) == {"init", "apply"}
     assert started["init"]["tofu.run.parent_id"] == started["apply"]["tofu.run.id"]
     finished = {r["tofu.command"]: r for r in records(repo, "tofu.run.finished")}
-    assert finished["apply"]["tofu.exit_code"] == 7
+    assert finished["init"]["tofu.exit_code"] == 7
+    assert finished["apply"]["tofu.exit_code"] == cli.NOT_RUN
     # tofu did not run the apply: no state read, no gap either.
     assert records(repo, "tofu.state") == []
     assert records(repo, "tofu.state.skipped") == []
@@ -1015,6 +1031,77 @@ def test_an_endpoint_that_does_not_answer_changes_nothing(
         assert time.monotonic() - start < 10
         # The worker waits for the endpoint; the run's records stay queued.
         assert len(records(repo, "tofu.run.finished")) == 1
+
+
+def failing_first_start(monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    """events.start fails the first time for `command`."""
+    real = events.start
+    calls: list[str] = []
+
+    def start(*args: Any, **kwargs: Any) -> events.Run:
+        calls.append(args[2][0])
+        if args[2][0] == command and calls.count(command) == 1:
+            raise OSError("queue full")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(events, "start", start)
+
+
+@needs_tools
+def test_a_failed_start_record_still_records_the_state(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo.parent / "pulled.json").write_text(json.dumps(STATE))
+    failing_first_start(monkeypatch, "apply")
+    monkeypatch.setenv("EXIT", "3")
+    assert cli.main(["apply"]) == 3
+    wait_for(lambda: records(repo, "tofu.state") and no_worker_left(repo))
+    (started,) = records(repo, "tofu.run.started")
+    (finished,) = records(repo, "tofu.run.finished")
+    assert started["tofu.run.id"] == finished["tofu.run.id"]
+    assert finished["tofu.exit_code"] == 3
+    assert records(repo, "tofu.state")[0]["tofu.run.id"] == started["tofu.run.id"]
+
+
+@needs_tools
+def test_a_command_stopped_before_tofu_is_recorded_as_not_run(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "tofu/main.tf").write_text('module "m" {\n  source = "./m"\n}\n')
+    (repo / "tofu/m").mkdir()
+    real = cli.fill_credentials
+    calls = []
+
+    def fill(config: Any, env: dict[str, str]) -> None:
+        calls.append(1)
+        if len(calls) == 2:  # the apply's, after the init's
+            raise cli.Failure("no credentials")
+        real(config, env)
+
+    monkeypatch.setattr(cli, "fill_credentials", fill)
+    assert cli.main(["apply"]) == 1
+    wait_for(lambda: no_worker_left(repo))
+    started = {r["tofu.command"]: r for r in records(repo, "tofu.run.started")}
+    assert started["init"]["tofu.run.parent_id"] == started["apply"]["tofu.run.id"]
+    finished = {r["tofu.command"]: r for r in records(repo, "tofu.run.finished")}
+    assert finished["init"]["tofu.exit_code"] == 0
+    assert finished["apply"]["tofu.exit_code"] == cli.NOT_RUN
+    assert records(repo, "tofu.state") == []
+    assert records(repo, "tofu.state.skipped") == []
+
+
+@needs_tools
+def test_a_check_whose_start_record_failed_is_recorded_after(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing_first_start(monkeypatch, "check")
+    assert cli.main(["check"]) == 0
+    started = {r["tofu.command"]: r for r in records(repo, "tofu.run.started")}
+    assert {"check", "plan"} <= set(started)
+    check = started["check"]["tofu.run.id"]
+    assert started["plan"]["tofu.run.parent_id"] == check
+    finished = {r["tofu.command"]: r for r in records(repo, "tofu.run.finished")}
+    assert finished["check"]["tofu.exit_code"] == 0
 
 
 @needs_tools
