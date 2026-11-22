@@ -1,11 +1,19 @@
 [project]
 name = "tofu-sops"
-version = "0.6.0"
+version = "0.7.0"
 description = "Run OpenTofu with an encrypted state whose passphrase is kept in sops"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = ["boto3>=1.36", "gitjj", "keyring>=25", "rich>=13"]
+dependencies = [
+  "blake3>=1",
+  "boto3>=1.36",
+  "gitjj",
+  "keyring>=25",
+  "opentelemetry-proto>=1.30",
+  "rfc8785>=0.1.4",
+  "rich>=13",
+]
 
 [project.scripts]
 tofu-sops = "tofu_sops.cli:main"

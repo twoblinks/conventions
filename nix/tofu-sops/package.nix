@@ -22,9 +22,12 @@ python3Packages.buildPythonApplication {
   inherit src version;
   build-system = [ python3Packages.hatchling ];
   dependencies = [
+    python3Packages.blake3
     python3Packages.boto3
     gitjj
     python3Packages.keyring
+    python3Packages.opentelemetry-proto
+    python3Packages.rfc8785
     python3Packages.rich
   ];
   doCheck = false;

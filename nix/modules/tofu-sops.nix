@@ -32,8 +32,11 @@
         let
           python = pkgs.python3.withPackages (p: [
             (p.callPackage ../gitjj/package.nix { inherit (config.packages) jujutsu; })
+            p.blake3
             p.boto3
             p.keyring
+            p.opentelemetry-proto
+            p.rfc8785
             p.rich
             p.moto
             p.pytest
