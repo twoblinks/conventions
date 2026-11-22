@@ -14,6 +14,8 @@ before tofu starts, `tofu.run.started` goes to the queue (a local file);
 after it exits, `tofu.run.finished`, and a detached worker
 (`tofu_sops.worker`) reads the state after a run that can change it and
 sends the queue. The worker gets what `tofu state pull` needs on its stdin.
+When the state after a state-changing run is not read, `tofu.state.skipped`
+says why.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ import sys
 import time
 import tomllib
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,14 +47,36 @@ from tofu_sops.staterecords import allowed_value
 REDACTED = "<redacted>"
 VCS_SECONDS = 2
 TOFU_VERSION_SECONDS = 2
-# The most the parent writes to the worker's stdin: far below a pipe's
-# buffer, so that a non-blocking write takes it at once.
-MAX_PAYLOAD = 8 * 1024
+# The most the parent writes to the worker's stdin: a pipe's buffer takes
+# it at once on Linux (64 KiB) and macOS (16 KiB at first).
+MAX_PAYLOAD = 16 * 1024
+# How long the parent tries to write the payload, in all, when the pipe
+# takes only part of it.
+HANDOFF_SECONDS = 0.1
+
+# Why the state after a state-changing run was not read
+# (`tofu.state.skipped`, `tofu.state.skip_reason`).
+SKIP_TOO_LARGE = "hand-off too large"
+SKIP_HANDOFF = "hand-off incomplete"
+SKIP_NO_WORKER = "worker not started"
+SKIP_NO_PASSPHRASE = "no passphrase"  # noqa: S105 (a reason, no secret)
+SKIP_NO_STATE = "no state"
+SKIP_FAILED = "state not read"
 
 # Arguments (section "Secrets" of the README): flags whose values are kept;
-# other flags that take a value, whose value is redacted.
+# other flags that take a value, whose value is redacted. Both take it as
+# `-flag=value` or as the next argument.
 KEPT_VALUES = frozenset(
-    {"target", "replace", "var-file", "lock-timeout", "parallelism", "out", "state"}
+    {
+        "target",
+        "exclude",
+        "replace",
+        "var-file",
+        "lock-timeout",
+        "parallelism",
+        "out",
+        "state",
+    }
 )
 REDACTED_VALUES = frozenset(
     {
@@ -69,6 +94,26 @@ REDACTED_VALUES = frozenset(
         "provider",
     }
 )
+# Flags that are true or false: `-flag=true` and `-flag=false` are kept.
+BOOLEAN_FLAGS = frozenset(
+    {
+        "input",
+        "lock",
+        "refresh",
+        "upgrade",
+        "reconfigure",
+        "migrate-state",
+        "auto-approve",
+        "destroy",
+        "refresh-only",
+        "detailed-exitcode",
+        "no-color",
+        "json",
+        "compact-warnings",
+    }
+)
+# Options before the subcommand (`tofu -chdir=dir plan`).
+GLOBAL_FLAGS = frozenset({"chdir", "help", "version"})
 # Commands whose positional arguments are resource addresses (all, or the
 # first: an import's second argument is the provider's ID).
 ADDRESS_COMMANDS = {
@@ -171,55 +216,100 @@ def warn(e: BaseException) -> None:
 # Arguments.
 
 
+def _flag(arg: str) -> tuple[str | None, str | None]:
+    """A flag's name (None for no flag) and its `=value` (None without)."""
+    name, eq, value = arg.partition("=")
+    flag = FLAG.fullmatch(name)
+    if flag is None:
+        return None, None
+    return flag.group(1), value if eq else None
+
+
+def _globals(args: list[str]) -> int:
+    """How many of the leading arguments are global options."""
+    n = 0
+    for arg in args:
+        if _flag(arg)[0] not in GLOBAL_FLAGS:
+            break
+        n += 1
+    return n
+
+
 def command_of(args: list[str]) -> tuple[str, int]:
-    """The subcommand (`apply`, `state rm`) and how many arguments it takes
-    up. A word that is not a plain command name is redacted."""
-    if not args:
-        return "", 0
-    first = args[0]
+    """The subcommand (`apply`, `state rm`) and how many arguments it and
+    the global options before it take up. A word that is not a plain
+    command name is redacted; without a subcommand, the first global
+    option's flag (`-version`)."""
+    skip = _globals(args)
+    if skip == len(args):
+        if not args:
+            return "", 0
+        return args[0].partition("=")[0], skip
+    first = args[skip]
     if FLAG.fullmatch(first):
-        return first, 1
+        return first, skip + 1
     if not WORD.fullmatch(first):
-        return REDACTED, 1
-    if first in TWO_WORD_COMMANDS and len(args) > 1 and WORD.fullmatch(args[1]):
-        return f"{first} {args[1]}", 2
-    return first, 1
+        return REDACTED, skip + 1
+    second = args[skip + 1] if skip + 1 < len(args) else ""
+    if first in TWO_WORD_COMMANDS and WORD.fullmatch(second):
+        return f"{first} {second}", skip + 2
+    return first, skip + 1
+
+
+def _redact_flag(arg: str) -> str:
+    """`-key=value` as recorded."""
+    name, _, value = arg.partition("=")
+    key = _flag(arg)[0]
+    if key in KEPT_VALUES and allowed_value(value):
+        return arg
+    if key in BOOLEAN_FLAGS and value in ("true", "false"):
+        return arg
+    if key in KEPT_VALUES | REDACTED_VALUES | BOOLEAN_FLAGS | GLOBAL_FLAGS:
+        return f"{name}={REDACTED}"
+    return REDACTED  # an unknown flag: its name may be a mistyped secret
 
 
 def redact_args(args: list[str]) -> list[str]:
-    """The arguments as recorded: the subcommand, flags without a value, the
-    values of KEPT_VALUES and the addresses of ADDRESS_COMMANDS; every other
-    argument `<redacted>`."""
+    """The arguments as recorded: global options (the `-chdir` value
+    redacted), the subcommand, flags without a value, `-flag=true|false` of
+    BOOLEAN_FLAGS, the values of KEPT_VALUES and the addresses of
+    ADDRESS_COMMANDS; every other argument or value `<redacted>`."""
     command, used = command_of(args)
-    out = args[:used] if command != REDACTED else [REDACTED]
+    skip = _globals(args)
+    out: list[str] = []
+    for arg in args[:skip]:
+        out.append(arg if _flag(arg)[1] is None else _redact_flag(arg))
+    if command == REDACTED:
+        out.append(REDACTED)
+    else:
+        out += [a if allowed_value(a) else REDACTED for a in args[skip:used]]
     limit = ADDRESS_COMMANDS.get(command)
     positional = 0
     rest = args[used:]
     i = 0
     while i < len(rest):
         arg = rest[i]
-        name, eq, _ = arg.partition("=")
-        flag = FLAG.fullmatch(name)
-        if flag:
-            key = flag.group(1)
-            if eq:
-                out.append(arg if key in KEPT_VALUES else REDACTED)
+        key, value = _flag(arg)
+        if key is not None:
+            if value is not None:
+                out.append(_redact_flag(arg))
             elif key in KEPT_VALUES or key in REDACTED_VALUES:
                 out.append(arg)
                 if i + 1 < len(rest):
-                    out.append(rest[i + 1] if key in KEPT_VALUES else REDACTED)
+                    nxt = rest[i + 1]
+                    keep = key in KEPT_VALUES and allowed_value(nxt)
+                    out.append(nxt if keep else REDACTED)
                     i += 1
             else:
-                out.append(arg)
+                out.append(arg if allowed_value(arg) else REDACTED)
         else:
             positional += 1
             keep = command in ADDRESS_COMMANDS and (
                 limit is None or positional <= limit
             )
-            out.append(arg if keep else REDACTED)
+            out.append(arg if keep and allowed_value(arg) else REDACTED)
         i += 1
-    # A second line: what the rules keep must not look like a secret either.
-    return [REDACTED if not allowed_value(a) else a for a in out]
+    return out
 
 
 def changes_state(args: list[str]) -> bool:
@@ -235,7 +325,8 @@ def changes_state(args: list[str]) -> bool:
 
 
 def clean_url(url: str) -> str:
-    """A remote's URL without user info, query and fragment."""
+    """A remote's URL without user info, query and fragment. Raises
+    ValueError for a URL urllib cannot take apart (a bad port)."""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme and parts.netloc:
         host = parts.hostname or ""
@@ -265,39 +356,58 @@ def _out(cmd: list[str], cwd: Path) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def vcs_attributes(repo: Repo | None) -> dict[str, Value]:
-    """The checkout's commit, whether tracked files differ, the branch and
-    the origin; each left out when it cannot be read in VCS_SECONDS. jj with
-    `--ignore-working-copy`: no snapshot, no operation, no lock."""
-    if repo is None:
-        return {}
-    attrs: dict[str, Value] = {}
-    root = repo.root
+def vcs_commands(repo: Repo) -> dict[str, list[str]]:
+    """The commands that read the checkout's commit, whether tracked files
+    differ (`dirty`), the branch and the origin. Neither takes a lock: jj
+    with `--ignore-working-copy` (no snapshot, no operation), git status
+    with `--no-optional-locks` (no index refresh)."""
+    root = str(repo.root)
     if repo.jj:
         jj = ["jj", "--ignore-working-copy", "--no-pager", "--color=never"]
-        jj += ["-R", str(root), "log", "--no-graph"]
-        commit = _out([*jj, "-r", "@-", "-T", "commit_id"], root)
-        empty = _out([*jj, "-r", "@", "-T", 'if(empty, "1", "0")'], root)
-        branch = _out(
-            [*jj, "-r", "@-", "-T", 'local_bookmarks.map(|b| b.name()).join(",")'],
-            root,
-        )
-        dirty = None if empty is None else empty == "0"
+        jj += ["-R", root, "log", "--no-graph"]
+        bookmarks = 'local_bookmarks.map(|b| b.name()).join(",")'
+        commands = {
+            "commit": [*jj, "-r", "@-", "-T", "commit_id"],
+            "dirty": [*jj, "-r", "@", "-T", 'if(empty, "", "1")'],
+            "branch": [*jj, "-r", "@-", "-T", bookmarks],
+        }
     else:
-        commit = _out(["git", "rev-parse", "HEAD"], root)
-        status = _out(["git", "status", "--porcelain", "--untracked-files=no"], root)
-        branch = _out(["git", "branch", "--show-current"], root)
-        dirty = None if status is None else bool(status)
-    origin = _out(["git", "remote", "get-url", "origin"], root)
-    if commit:
-        attrs["vcs.commit"] = commit
-    if dirty is not None:
-        attrs["vcs.dirty"] = dirty
-    if branch:
-        attrs["vcs.branch"] = branch
-    if origin:
-        attrs["vcs.origin"] = clean_url(origin)
+        git = ["git", "--no-optional-locks", "-C", root]
+        commands = {
+            "commit": [*git, "rev-parse", "HEAD"],
+            "dirty": [*git, "status", "--porcelain", "--untracked-files=no"],
+            "branch": [*git, "branch", "--show-current"],
+        }
+    commands["origin"] = ["git", "-C", root, "remote", "get-url", "origin"]
+    return commands
+
+
+def vcs_attributes(outputs: dict[str, str | None]) -> dict[str, Value]:
+    """The `vcs.*` attributes of the outputs of `vcs_commands`; each left
+    out when its command failed or timed out."""
+    attrs: dict[str, Value] = {}
+    if outputs.get("commit"):
+        attrs["vcs.commit"] = str(outputs["commit"])
+    if outputs.get("dirty") is not None:
+        attrs["vcs.dirty"] = bool(outputs["dirty"])
+    if outputs.get("branch"):
+        attrs["vcs.branch"] = str(outputs["branch"])
+    if outputs.get("origin"):
+        with contextlib.suppress(ValueError):
+            attrs["vcs.origin"] = clean_url(str(outputs["origin"]))
     return attrs
+
+
+def read_checkout(repo: Repo | None) -> tuple[dict[str, Value], str]:
+    """The `vcs.*` attributes and tofu's version, read in parallel: about
+    VCS_SECONDS (= TOFU_VERSION_SECONDS) at most in all."""
+    commands = vcs_commands(repo) if repo is not None else {}
+    cwd = repo.root if repo is not None else Path()
+    with ThreadPoolExecutor(max_workers=len(commands) + 1) as pool:
+        version = pool.submit(tofu_version)
+        futures = {k: pool.submit(_out, cmd, cwd) for k, cmd in commands.items()}
+        outputs = {k: f.result() for k, f in futures.items()}
+        return vcs_attributes(outputs), version.result()
 
 
 @functools.cache
@@ -393,36 +503,88 @@ def state_env(
     return out
 
 
-def spawn_worker(payload: dict[str, object], cwd: Path) -> None:
+def hand_off(fd: int, data: bytes) -> bool:
+    """Writes `data` to the pipe `fd` without blocking: what the pipe does
+    not take at once is tried again for HANDOFF_SECONDS in all. Whether all
+    of it went."""
+    os.set_blocking(fd, False)
+    deadline = time.monotonic() + HANDOFF_SECONDS
+    view = memoryview(data)
+    while view:
+        try:
+            view = view[os.write(fd, view) :]
+        except BlockingIOError:
+            pass
+        except OSError:  # the worker is gone
+            return False
+        if view:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.005)
+    return True
+
+
+def spawn_worker(payload: dict[str, object], cwd: Path) -> str | None:
     """Starts the worker detached (its own session, output closed) and
-    hands it `payload` on its stdin without waiting: if the pipe does not
-    take it at once, the worker gets less and records no state."""
+    hands it `payload` on its stdin without waiting for it. Returns why the
+    state in the payload does not reach it (one of SKIP_*), if it does not."""
+    has_state = bool(payload.get("state"))
     data = json.dumps(payload).encode()
+    skipped = None
     if len(data) > MAX_PAYLOAD:
-        payload = {**payload, "state": None}
-        data = json.dumps(payload).encode()
-    proc = subprocess.Popen(
-        worker_command(),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=base_env(dict(os.environ)),
-        cwd=cwd,
-        start_new_session=True,
-        close_fds=True,
-    )
+        skipped = SKIP_TOO_LARGE if has_state else None
+        has_state = False
+        data = json.dumps({**payload, "state": None}).encode()
+    try:
+        proc = subprocess.Popen(
+            worker_command(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=base_env(dict(os.environ)),
+            cwd=cwd,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except OSError:
+        if has_state or skipped:
+            return skipped or SKIP_NO_WORKER
+        raise
     stdin = proc.stdin
     assert stdin is not None  # noqa: S101 (stdin=PIPE)
     try:
-        os.set_blocking(stdin.fileno(), False)
-        with contextlib.suppress(BlockingIOError, BrokenPipeError):
-            os.write(stdin.fileno(), data)
+        if not hand_off(stdin.fileno(), data) and has_state:
+            skipped = SKIP_HANDOFF
     finally:
         with contextlib.suppress(OSError):
             stdin.close()
     # Never waited for: it outlives this process. Python's own bookkeeping
     # would otherwise warn that it is still running.
     proc.returncode = 0
+    return skipped
+
+
+def skipped_record(attributes: dict[str, Value], reason: str) -> Record:
+    """`tofu.state.skipped`: the state after a state-changing run was not
+    read, and why (one of SKIP_*). `attributes`: the run's id and the
+    configuration."""
+    return Record(
+        "tofu.state.skipped", {**attributes, "tofu.state.skip_reason": reason}
+    )
+
+
+def note_skipped(
+    queue: Queue,
+    host: str,
+    attributes: dict[str, Value],
+    reason: str,
+    detail: str = "",
+) -> None:
+    """Records that the state was not read: in the queue (sent), and as
+    the last error with `detail` (local only)."""
+    suffix = f" ({detail})" if detail else ""
+    queue.note_error(f"state not recorded: {reason}{suffix}")
+    queue.put([skipped_record(attributes, reason)], host)
 
 
 # One run.
@@ -473,10 +635,11 @@ def start(
         "tofu.started_at": timestamp(),
     }
     attrs |= configuration(checkout)
-    attrs |= vcs_attributes(checkout.repo)
+    vcs, version = read_checkout(checkout.repo)
+    attrs |= vcs
     with contextlib.suppress(Exception):
         attrs["user.name"] = getpass.getuser()
-    attrs["tofu.version"] = tofu_version()
+    attrs["tofu.version"] = version
     attrs["tofu_sops.version"] = tofu_sops_version()
     run = Run(
         config=config,
@@ -490,14 +653,18 @@ def start(
     return run
 
 
-def finish(
+def finish(  # noqa: PLR0913 (keyword-only option)
     run: Run,
     code: int,
     env: dict[str, str],
     passphrase_var: str,
     sops_env: list[str],
+    *,
+    ran: bool = True,
 ) -> None:
-    """Writes `tofu.run.finished` and starts the worker."""
+    """Writes `tofu.run.finished` and starts the worker. `ran`: whether
+    tofu ran (not when the automatic `init` before it failed); if not, no
+    state is read."""
     duration = int((time.monotonic() - run.started) * 1000)
     attrs = {
         **run.attributes,
@@ -506,18 +673,21 @@ def finish(
     }
     run.queue.put([Record("tofu.run.finished", attrs)], run.host)
     state = None
-    if changes_state(run.args):
+    state_attrs: dict[str, Value] = {}
+    if ran and changes_state(run.args):
         # After the run: an `init` may have set up the backend meanwhile.
         conf = configuration(run.checkout)
+        state_attrs = {"tofu.run.id": run.run_id, **conf}
+        # What `tofu state pull` needs, and the records' attributes. The
+        # worker reads the allowlist from tofu-sops.toml itself.
         state = {
             "tofu_dir": run.checkout.tofu_dir.as_posix(),
-            "attributes": {"tofu.run.id": run.run_id, **conf},
+            "attributes": state_attrs,
             "scope": scope_of(conf),
-            "allowlist": run.config.attributes,
             "env": state_env(env, passphrase_var, sops_env),
             "passphrase_var": passphrase_var,
         }
-    spawn_worker(
+    skipped = spawn_worker(
         {
             "queue": str(run.queue.path),
             "url": run.config.url,
@@ -527,3 +697,5 @@ def finish(
         },
         run.checkout.root,
     )
+    if skipped:
+        note_skipped(run.queue, run.host, state_attrs, skipped)

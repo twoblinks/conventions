@@ -6,13 +6,16 @@ with the time in nanoseconds, so sorting them is oldest first. Requests the
 endpoint refused as malformed go to `rejected/`. `status.json` counts what
 was dropped and keeps the last success and error.
 
-One sender at a time: `flock` on `.lock`.
+One sender at a time: `flock` on `.lock`. `status.json` is changed under
+`flock` on `.status.lock`, never waited for: a change that does not get the
+lock within STATUS_LOCK_SECONDS is skipped.
 """
 
 from __future__ import annotations
 
 import contextlib
 import fcntl
+import ipaddress
 import json
 import netrc
 import os
@@ -34,6 +37,7 @@ MAX_BYTES = 100 * 1024 * 1024
 MAX_AGE_SECONDS = 30 * 24 * 3600
 REQUEST_SECONDS = 10
 ROUND_SECONDS = 120
+STATUS_LOCK_SECONDS = 0.05
 SUFFIX = ".otlp"
 # What ends a round and keeps the file; other 4xx too, see `send_file`.
 REJECTED = (400, 413, 415)
@@ -185,11 +189,25 @@ class Queue:
     # Status.
 
     @contextlib.contextmanager
-    def _status_lock(self) -> Generator[None]:
+    def _status_lock(self) -> Generator[bool]:
+        """Whether this process got the status lock: a few tries without
+        blocking, STATUS_LOCK_SECONDS in all."""
         self._ensure()
         with (self.path / ".status.lock").open("a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
-            yield
+            deadline = time.monotonic() + STATUS_LOCK_SECONDS
+            while True:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        yield False
+                        return
+                    time.sleep(0.01)
+            try:
+                yield True
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
 
     def _read_status(self) -> dict[str, object]:
         try:
@@ -199,7 +217,9 @@ class Queue:
         return data if isinstance(data, dict) else {}
 
     def _update_status(self, **changes: object) -> None:
-        with self._status_lock():
+        with self._status_lock() as locked:
+            if not locked:
+                return  # another process changes it; never wait
             data = self._read_status()
             for key, value in changes.items():
                 if key == "dropped":
@@ -298,8 +318,8 @@ class Queue:
                     f.rename(self.rejected_dir / f.name)
                 self._update_status(last_error=error, last_error_at=now())
                 continue
-            # 401, 403, 404, 429, 5xx, a connection error: the next run tries
-            # again.
+            # 3xx (not followed), 401, 403, 404, 429, 5xx, a connection
+            # error: the next run tries again.
             self._update_status(last_error=error, last_error_at=now())
             return False
         return True
@@ -354,16 +374,41 @@ def _prune(files: list[Path]) -> int:
     return dropped
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A 3xx stays an error: following it would send the request, and its
+    token, elsewhere, and its answer would count for the file."""
+
+    def redirect_request(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
+
+def loopback(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 @dataclass(frozen=True)
 class Sender:
     """POSTs OTLP requests to the endpoint, with a bearer token from a
-    netrc file's entry for its host, if any."""
+    netrc file's entry for its host, if any. Never with a token over plain
+    http to a host other than loopback."""
 
     url: str
     netrc_file: str = ""
 
+    @property
+    def token_withheld(self) -> bool:
+        """Whether a token would go unencrypted over the network: then
+        requests go without one."""
+        parts = urllib.parse.urlsplit(self.url)
+        return parts.scheme != "https" and not loopback(parts.hostname or "")
+
     def token(self) -> str | None:
-        if not self.netrc_file:
+        if not self.netrc_file or self.token_withheld:
             return None
         host = urllib.parse.urlsplit(self.url).hostname or ""
         try:
@@ -382,7 +427,9 @@ class Sender:
             self.url, data=data, headers=headers, method="POST"
         )
         # The endpoint, not a proxy of the environment: it is typically local.
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), _NoRedirect()
+        )
         try:
             with opener.open(request, timeout=timeout) as response:
                 return response.status, ""

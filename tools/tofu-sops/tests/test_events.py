@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import fcntl
 import http.server
+import io
 import json
 import os
 import shutil
 import socket
 import stat
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -25,7 +27,7 @@ from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
 )
 
-from tofu_sops import cli, events, queue
+from tofu_sops import cli, events, queue, worker
 from tofu_sops.digests import Digester, Scope
 from tofu_sops.events import clean_url, redact_args
 from tofu_sops.ids import crockford, new_run_id
@@ -216,7 +218,7 @@ def test_crockford_base32() -> None:
             [
                 "apply",
                 "-auto-approve",
-                "<redacted>",
+                "-var=<redacted>",
                 "-var",
                 "<redacted>",
                 "-target=x.y",
@@ -242,9 +244,55 @@ def test_crockford_base32() -> None:
                 "-backend-config",
                 "k=v",
             ],
-            ["init", "-upgrade", "<redacted>", "-backend-config", "<redacted>"],
+            [
+                "init",
+                "-upgrade",
+                "-backend-config=<redacted>",
+                "-backend-config",
+                "<redacted>",
+            ],
         ),
-        (["init", "-lock=false"], ["init", "<redacted>"]),
+        (["init", "-lock=false"], ["init", "-lock=false"]),
+        (
+            ["plan", "-input=true", "-refresh=false", "-no-color=false"],
+            ["plan", "-input=true", "-refresh=false", "-no-color=false"],
+        ),
+        # Only true and false, and only for boolean flags.
+        (
+            ["plan", "-input=yes", "-var-file=true"],
+            ["plan", "-input=<redacted>", "-var-file=true"],
+        ),
+        (["plan", "-unknown=false"], ["plan", "<redacted>"]),
+        # Global options before the subcommand; -chdir's value redacted.
+        (
+            ["-chdir=secret-dir", "apply", "-target", "a.b"],
+            ["-chdir=<redacted>", "apply", "-target", "a.b"],
+        ),
+        (["-help", "plan"], ["-help", "plan"]),
+        (["-version"], ["-version"]),
+        # Flags with their value in the next argument.
+        (
+            ["plan", "-exclude", "a.b", "-replace", "c.d", "-var", "k=v"],
+            ["plan", "-exclude", "a.b", "-replace", "c.d", "-var", "<redacted>"],
+        ),
+        (
+            ["plan", "-var-file", "x.tfvars", "-lock-timeout", "5s"],
+            ["plan", "-var-file", "x.tfvars", "-lock-timeout", "5s"],
+        ),
+        (
+            ["apply", "-parallelism", "3", "-state", "s", "-state-out", "o"],
+            ["apply", "-parallelism", "3", "-state", "s", "-state-out", "<redacted>"],
+        ),
+        (
+            ["apply", "-backup", "b", "-out", "p"],
+            ["apply", "-backup", "<redacted>", "-out", "p"],
+        ),
+        (
+            ["plan", "-generate-config-out", "g.tf", "-exclude=a.b"],
+            ["plan", "-generate-config-out", "<redacted>", "-exclude=a.b"],
+        ),
+        # A kept value that looks like a secret.
+        (["plan", "-target", "ghp_abc"], ["plan", "-target", "<redacted>"]),
         (
             ["import", "-var", "a=b", "a.b", "the-id"],
             ["import", "-var", "<redacted>", "a.b", "<redacted>"],
@@ -257,7 +305,7 @@ def test_crockford_base32() -> None:
         (["state", "show", "a.b"], ["state", "show", "<redacted>"]),
         (["Secret!"], ["<redacted>"]),
         (["apply", "-sk-abcdef"], ["apply", "<redacted>"]),
-        (["apply", "-target=ghp_abc"], ["apply", "<redacted>"]),
+        (["apply", "-target=ghp_abc"], ["apply", "-target=<redacted>"]),
     ],
 )
 def test_argument_allowlist(args: list[str], expected: list[str]) -> None:
@@ -267,6 +315,9 @@ def test_argument_allowlist(args: list[str], expected: list[str]) -> None:
 def test_command_and_state_changing_runs() -> None:
     assert events.command_of(["state", "rm", "x"]) == ("state rm", 2)
     assert events.command_of(["apply"]) == ("apply", 1)
+    assert events.command_of(["-chdir=x", "state", "rm", "a"]) == ("state rm", 3)
+    assert events.changes_state(["-chdir=x", "apply"])
+    assert events.changes_state(["-chdir=x", "init", "-migrate-state=true"])
     for args in (
         ["apply"],
         ["destroy"],
@@ -292,6 +343,18 @@ def test_urls_lose_user_info_query_and_fragment() -> None:
     )
     assert clean_url("git@example.com:o/r.git") == "example.com:o/r.git"
     assert clean_url("/local/path") == "/local/path"
+
+
+def test_a_bad_origin_drops_only_the_origin() -> None:
+    attrs = events.vcs_attributes(
+        {
+            "commit": "abc",
+            "dirty": "",
+            "branch": "main",
+            "origin": "https://example.com:notaport/x",
+        }
+    )
+    assert attrs == {"vcs.commit": "abc", "vcs.dirty": False, "vcs.branch": "main"}
 
 
 # Digests and values.
@@ -401,6 +464,7 @@ class Endpoint:
 
     def __init__(self, codes: list[int]) -> None:
         self.codes = codes
+        self.location = ""
         self.bodies: list[bytes] = []
         self.headers: list[dict[str, str]] = []
         endpoint = self
@@ -416,6 +480,8 @@ class Endpoint:
                     else endpoint.codes[0]
                 )
                 self.send_response(code)
+                if endpoint.location:
+                    self.send_header("Location", endpoint.location)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
@@ -459,6 +525,54 @@ def test_2xx_deletes_with_the_token_of_the_netrc(
     assert endpoint.headers[0]["Authorization"] == "Bearer the-token"
     assert endpoint.headers[0]["Content-Type"] == "application/x-protobuf"
     assert q.status().last_success
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_redirects_are_not_followed(
+    tmp_path: Path, endpoint: Endpoint, code: int
+) -> None:
+    q = filled(tmp_path, 2)
+    netrc = tmp_path / "netrc"
+    netrc.write_text("machine 127.0.0.1 login x password the-token\n")
+    netrc.chmod(0o600)
+    elsewhere = Endpoint([200])
+    try:
+        endpoint.codes = [code]
+        endpoint.location = elsewhere.url
+        assert q.send(Sender(endpoint.url, str(netrc))) == "stopped"
+        assert elsewhere.bodies == []
+    finally:
+        elsewhere.close()
+    assert len(q.pending()) == 2
+    assert len(endpoint.bodies) == 1
+    assert str(code) in q.status().last_error
+
+
+def test_no_token_over_plain_http_beyond_loopback(tmp_path: Path) -> None:
+    netrc = tmp_path / "netrc"
+    netrc.write_text(
+        "machine example.com login x password the-token\n"
+        "machine localhost login x password the-token\n"
+        "machine ::1 login x password the-token\n"
+    )
+    netrc.chmod(0o600)
+    assert Sender("http://example.com/v1/logs", str(netrc)).token() is None
+    assert Sender("http://example.com/v1/logs", str(netrc)).token_withheld
+    assert Sender("https://example.com/v1/logs", str(netrc)).token() == "the-token"
+    assert Sender("http://localhost:4318/v1/logs", str(netrc)).token() == "the-token"
+    assert Sender("http://[::1]:4318/v1/logs", str(netrc)).token() == "the-token"
+
+
+def test_a_held_status_lock_is_not_waited_for(tmp_path: Path) -> None:
+    q = filled(tmp_path, 1)
+    with (q.path / ".status.lock").open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        start = time.monotonic()
+        q.note_error("skipped")
+        assert time.monotonic() - start < 1
+    assert q.status().last_error == ""
+    q.note_error("kept")
+    assert q.status().last_error == "kept"
 
 
 @pytest.mark.parametrize("code", [400, 413, 415])
@@ -597,7 +711,7 @@ def test_a_run_is_recorded(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert s["tofu.run.id"] == f["tofu.run.id"]
     assert s["tofu.run.id"].startswith("tbtf1-")
     assert s["tofu.command"] == "plan"
-    assert json.loads(s["tofu.args"]) == ["plan", "<redacted>", "-out", "p"]
+    assert json.loads(s["tofu.args"]) == ["plan", "-var=<redacted>", "-out", "p"]
     assert s["tofu.project"] == "."
     assert s["tofu.dir"] == "tofu"
     assert s["tofu.workspace"] == "default"
@@ -626,13 +740,39 @@ def test_check_attempts_and_init_belong_to_their_command(
     (repo / "tofu/main.tf").write_text('module "m" {\n  source = "./m"\n}\n')
     (repo / "tofu/m").mkdir()
     monkeypatch.setenv("EXIT", "0")
-    assert cli.main(["check"]) == 0
+    assert cli.main(["check", "-no-color"]) == 0
     started = records(repo, "tofu.run.started")
     commands = [r["tofu.command"] for r in started]
-    assert commands == ["init", "plan"]
-    parents = {r["tofu.run.parent_id"] for r in started}
-    assert len(parents) == 1
-    assert parents.pop().startswith("tbtf1-")
+    assert commands == ["check", "init", "plan"]
+    check = started[0]
+    assert "tofu.run.parent_id" not in check
+    assert json.loads(check["tofu.args"]) == ["check", "-no-color"]
+    parents = {r["tofu.run.parent_id"] for r in started[1:]}
+    assert parents == {check["tofu.run.id"]}
+    finished = records(repo, "tofu.run.finished")
+    assert {r["tofu.run.id"] for r in finished} == {r["tofu.run.id"] for r in started}
+    assert [r["tofu.exit_code"] for r in finished if r["tofu.command"] == "check"] == [
+        0
+    ]
+
+
+@needs_tools
+def test_the_parent_of_a_failed_init_is_recorded(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "tofu/main.tf").write_text('module "m" {\n  source = "./m"\n}\n')
+    (repo / "tofu/m").mkdir()
+    monkeypatch.setenv("EXIT", "7")
+    assert cli.main(["apply"]) == 7
+    wait_for(lambda: no_worker_left(repo))
+    started = {r["tofu.command"]: r for r in records(repo, "tofu.run.started")}
+    assert set(started) == {"init", "apply"}
+    assert started["init"]["tofu.run.parent_id"] == started["apply"]["tofu.run.id"]
+    finished = {r["tofu.command"]: r for r in records(repo, "tofu.run.finished")}
+    assert finished["apply"]["tofu.exit_code"] == 7
+    # tofu did not run the apply: no state read, no gap either.
+    assert records(repo, "tofu.state") == []
+    assert records(repo, "tofu.state.skipped") == []
 
 
 STATE = {
@@ -760,6 +900,90 @@ def test_no_secret_reaches_the_queue(
 
 
 @needs_tools
+def test_an_oversize_hand_off_records_the_gap(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo.parent / "pulled.json").write_text(json.dumps(STATE))
+    monkeypatch.setenv("AWS_HUGE", "x" * (events.MAX_PAYLOAD + 1))
+    start = time.monotonic()
+    assert cli.main(["apply"]) == 0
+    assert time.monotonic() - start < 10
+    wait_for(lambda: no_worker_left(repo))
+    assert records(repo, "tofu.state") == []
+    (gap,) = records(repo, "tofu.state.skipped")
+    run_id = records(repo, "tofu.run.finished")[0]["tofu.run.id"]
+    assert gap["tofu.run.id"] == run_id
+    assert gap["tofu.state.skip_reason"] == events.SKIP_TOO_LARGE
+    assert gap["tofu.dir"] == "tofu"
+    status = Queue(queue_dir(repo)).status()
+    assert events.SKIP_TOO_LARGE in status.last_error
+
+
+def test_a_partial_hand_off_gives_up_quickly() -> None:
+    read, write = os.pipe()
+    try:
+        # More than any pipe buffer takes, and nobody reads.
+        start = time.monotonic()
+        assert not events.hand_off(write, b"x" * (4 * 1024 * 1024))
+        assert time.monotonic() - start < 1
+    finally:
+        os.close(read)
+        os.close(write)
+    read, write = os.pipe()
+    try:
+        assert events.hand_off(write, b"x" * events.MAX_PAYLOAD)
+    finally:
+        os.close(read)
+        os.close(write)
+
+
+@needs_tools
+def test_a_failed_state_pull_records_the_gap(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No pulled.json, and `state pull` that fails: the fake tofu with a
+    # state pull that exits 1.
+    tofu = repo.parent / "bin/tofu"
+    tofu.write_text(
+        FAKE_TOFU.replace(
+            'if [ -f "$pulled" ]; then cat "$pulled"; fi\n    exit 0',
+            "echo s3cr3t-in-the-error >&2\n    exit 1",
+        )
+    )
+    assert cli.main(["apply"]) == 0
+    wait_for(lambda: records(repo, "tofu.state.skipped") and no_worker_left(repo))
+    (gap,) = records(repo, "tofu.state.skipped")
+    assert gap["tofu.state.skip_reason"] == events.SKIP_FAILED
+    for f in queue_dir(repo).rglob("*"):
+        if f.is_file():
+            assert b"s3cr3t" not in f.read_bytes()
+
+
+def test_the_worker_keeps_only_an_errors_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: object) -> None:
+        raise RuntimeError("s3cr3t-in-the-message")
+
+    monkeypatch.setattr(worker, "record_state", fail)
+    monkeypatch.setattr(Queue, "send", lambda *_args: "sent")
+    payload = {
+        "queue": str(tmp_path / "q"),
+        "url": "http://127.0.0.1:1/v1/logs",
+        "host": "h",
+        "state": {"attributes": {"tofu.run.id": "tbtf1-x"}},
+    }
+    stdin = io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode()))
+    monkeypatch.setattr(sys, "stdin", stdin)
+    assert worker.main() == 0
+    q = Queue(tmp_path / "q")
+    assert q.status().last_error == "state not recorded: state not read (RuntimeError)"
+    (gap,) = [r for f in q.pending() for r in decode(f.read_bytes())]
+    assert gap["tofu.state.skip_reason"] == events.SKIP_FAILED
+    assert gap["tofu.run.id"] == "tbtf1-x"
+
+
+@needs_tools
 @pytest.mark.parametrize(
     "command",
     [["/nonexistent/worker"], ["sh", "-c", "exit 1"], ["sh", "-c", "sleep 30"]],
@@ -829,6 +1053,37 @@ def test_events_commands(
     assert cli.main(["events"]) == 0
     out = capfd.readouterr().err
     assert "0 files" in out
+    (repo / "tofu/tofu-sops.toml").write_text(
+        '[events]\notlp_logs_url = "http://example.com/v1/logs"\nnetrc = "~/.netrc"\n'
+    )
+    assert cli.main(["events"]) == 0
+    assert "not sent" in capfd.readouterr().err
+
+
+@needs_tools
+def test_a_pipe_reader_gets_eof_while_the_worker_runs(repo: Path) -> None:
+    # An endpoint that accepts and never answers keeps the worker sending.
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+        port = silent.getsockname()[1]
+        (repo / "tofu/tofu-sops.toml").write_text(
+            EVENTS_TOML.format(url=f"http://127.0.0.1:{port}/v1/logs")
+        )
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "tofu_sops", "apply"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+        )
+        start = time.monotonic()
+        # Returns at EOF on both pipes: no worker holds them.
+        proc.communicate(timeout=queue.REQUEST_SECONDS)
+        assert proc.returncode == 0
+        assert time.monotonic() - start < queue.REQUEST_SECONDS
+        # The worker still runs: it waits for the endpoint, holding the lock.
+        wait_for(lambda: not no_worker_left(repo), seconds=5)
+        wait_for(lambda: no_worker_left(repo))
 
 
 # Real tofu: `tofu state pull` of an encrypted local state.

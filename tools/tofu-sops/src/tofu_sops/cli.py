@@ -39,6 +39,7 @@ detached worker, never blocking tofu.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import getpass
 import json
 import os
@@ -48,7 +49,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -272,34 +273,72 @@ def run_tofu(  # noqa: PLR0913 (keyword-only options)
     return code
 
 
+# The runs of this process whose `tofu.run.started` was written, and the
+# parents named in them: a parent is recorded too (`record_parent`).
+STARTED: set[str] = set()
+PARENTS: set[str] = set()
+
+
 def record_start(
     config: Config, args: list[str], run_id: str, parent_id: str | None
 ) -> events.Run | None:
     """`tofu.run.started`, if [events] is on; never raises."""
-    if config.events_error and not events.turned_off():
-        console.print(
-            f"[dim]tofu-sops: \\[events] ignored: {escape(config.events_error)}[/]"
-        )
-    if config.events is None or events.turned_off():
-        return None
     try:
+        if config.events_error and not events.turned_off():
+            console.print(
+                f"[dim]tofu-sops: \\[events] ignored: {escape(config.events_error)}[/]"
+            )
+        if config.events is None or events.turned_off():
+            return None
         checkout = events.Checkout(config.root, config.repo, config.tofu_dir)
-        return events.start(config.events, checkout, args, run_id, parent_id)
+        run = events.start(config.events, checkout, args, run_id, parent_id)
+        STARTED.add(run_id)
+        if parent_id:
+            PARENTS.add(parent_id)
+        return run
     except BaseException as e:  # never fails tofu
         events.warn(e)
         return None
 
 
 def record_finish(
-    config: Config, run: events.Run | None, code: int, env: dict[str, str]
+    config: Config,
+    run: events.Run | None,
+    code: int,
+    env: dict[str, str],
+    *,
+    ran: bool = True,
 ) -> None:
     """`tofu.run.finished` and the worker; never raises."""
     if run is None:
         return
     try:
-        events.finish(run, code, env, PASSPHRASE_VAR, list(config.remote.sops_env))
+        events.finish(
+            run, code, env, PASSPHRASE_VAR, list(config.remote.sops_env), ran=ran
+        )
     except BaseException as e:  # never fails tofu
         events.warn(e)
+
+
+def record_parent(config: Config, args: list[str], run_id: str, code: int) -> None:
+    """Records `run_id` as a run in which tofu did not run (its automatic
+    `init` failed, or tofu-sops stopped before it), if a recorded run names
+    it as its parent and it was not recorded itself; never raises."""
+    if run_id not in PARENTS or run_id in STARTED:
+        return
+    with ignored_sigint():
+        run = record_start(config, args, run_id, None)
+        record_finish(config, run, code, {}, ran=False)
+
+
+@contextlib.contextmanager
+def ignored_sigint() -> Generator[None]:
+    """Ctrl-C ignored: recording is never stopped halfway."""
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 def fill_sops_env(config: Config, env: dict[str, str]) -> None:
@@ -384,9 +423,31 @@ def check(config: Config, args: list[str]) -> int:
     """`tofu plan -detailed-exitcode`, with `args` added: 0 when nothing would
     change, 2 when something would (tofu shows the plan), else the exit code
     of the last of CHECK_ATTEMPTS attempts."""
-    code, step = 1, "plan"
-    # Each attempt's runs belong to the check.
+    # A run of its own, in which tofu does not run; each attempt's runs
+    # belong to it.
     check_id = new_run_id()
+    code, step = 1, "plan"
+    with ignored_sigint():
+        run = record_start(config, ["check", *args], check_id, None)
+    try:
+        code, step = check_attempts(config, args, check_id)
+    finally:
+        with ignored_sigint():
+            record_finish(config, run, code, {}, ran=False)
+    if code == 0:
+        console.print("[green]✓[/] tofu plan: nothing would change.")
+    elif code == 2:
+        console.print(
+            "[red]✗[/] tofu plan wants changes: apply them or fix the configuration."
+        )
+    else:
+        console.print(f"[red]✗[/] tofu {step} failed ({code}).")
+    return code
+
+
+def check_attempts(config: Config, args: list[str], check_id: str) -> tuple[int, str]:
+    """The attempts of `check`: the exit code of the last and its step."""
+    code, step = 1, "plan"
     for attempt in range(CHECK_ATTEMPTS):
         if attempt:
             console.print(
@@ -410,15 +471,7 @@ def check(config: Config, args: list[str]) -> int:
         )
         if code in (0, 2):
             break
-    if code == 0:
-        console.print("[green]✓[/] tofu plan: nothing would change.")
-    elif code == 2:
-        console.print(
-            "[red]✗[/] tofu plan wants changes: apply them or fix the configuration."
-        )
-    else:
-        console.print(f"[red]✗[/] tofu {step} failed ({code}).")
-    return code
+    return code, step
 
 
 def load_credentials(tofu_dir: Path) -> Credentials | None:
@@ -440,8 +493,9 @@ def load_events_config(tofu_dir: Path) -> dict[str, Any]:
     turns recording off rather than stopping tofu."""
     try:
         return {"events": EventsConfig.load(tofu_dir)}
-    except (ConfigError, OSError) as e:
-        return {"events_error": str(e)}
+    except Exception as e:  # any error turns recording off
+        text = str(e) if isinstance(e, ConfigError | OSError) else type(e).__name__
+        return {"events_error": text}
 
 
 def events_command(config: Config, args: list[str]) -> int:
@@ -479,6 +533,14 @@ def events_command(config: Config, args: list[str]) -> int:
     else:
         recording = f"on, to {config.events.url}"
     table.add_row("recording", escape(recording))
+    if config.events is not None and config.events.netrc:
+        sender = Sender(config.events.url, config.events.netrc)
+        table.add_row(
+            "token",
+            "[yellow]not sent[/]: plain http to a host that is not loopback"
+            if sender.token_withheld
+            else escape(f"from {config.events.netrc}, if it has the host"),
+        )
     table.add_row("queue", f"{state.queued} files, {state.queued_bytes} bytes")
     table.add_row("rejected", escape(f"{state.rejected} (in {queue.rejected_dir})"))
     table.add_row("dropped", str(state.dropped))
@@ -983,11 +1045,17 @@ def dispatch(config: Config, args: list[str]) -> int:
     if args in (["setup"], ["status"]):
         return setup(config) if args == ["setup"] else status(config)
     run_id = new_run_id()
-    if needs_init(args):
-        code = auto_init(config, parent_id=run_id)
-        if code:
-            return code
-    return run_tofu(config, args, run_id=run_id)
+    code = 1
+    try:
+        if needs_init(args):
+            code = auto_init(config, parent_id=run_id)
+            if code:
+                return code
+        code = run_tofu(config, args, run_id=run_id)
+        return code
+    finally:
+        # The automatic init's parent, when tofu did not run after it.
+        record_parent(config, args, run_id, code)
 
 
 def main(argv: list[str] | None = None) -> int:
