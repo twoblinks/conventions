@@ -576,6 +576,111 @@ fn tidy_tracks_branches_pushed_without_jj() {
     assert_eq!(w.graph(), ["|", "Add c |", "Add b (#1) | main", "init |"]);
 }
 
+#[test]
+fn tidy_abandons_divergent_copies_of_trunk_commits() {
+    let f = Fixture::new();
+    let w = f.clone("w");
+    on(&w.tools, None).unwrap();
+    w.change("b", "Add b");
+    push(&w.tools, Some("feat")).unwrap();
+    // Reworded locally only: a new commit of the same change.
+    w.jj(&["describe", "-r", "@-", "-m", "Add b, reworded"]);
+    w.change("d", "Unmerged d");
+    // Merged as is, and more on trunk after it.
+    let origin = f.path().join("origin.git");
+    cmd(
+        &origin,
+        "git",
+        &["update-ref", "refs/heads/main", "refs/heads/feat"],
+    );
+    let other = f.clone("other");
+    on(&other.tools, None).unwrap();
+    other.change("c", "Add c");
+    push(&other.tools, None).unwrap();
+    w.jj(&["git", "fetch"]);
+    // The pushed commit, now on trunk, and the reworded copy.
+    assert_eq!(
+        w.jj(&[
+            "log",
+            "--no-graph",
+            "-r",
+            "divergent() & mutable()",
+            "-T",
+            r#"description.first_line() ++ "\n""#
+        ]),
+        "Add b, reworded\n"
+    );
+
+    tidy(&w.tools, false, false, &mut |_| panic!("no workspaces")).unwrap();
+    // The copy's bookmark goes with it, as with any merged change.
+    assert_eq!(
+        w.graph(),
+        ["|", "Unmerged d |", "Add c | main", "Add b |", "init |"]
+    );
+    assert_eq!(
+        w.jj(&["log", "--no-graph", "-r", "divergent()", "-T", "change_id"]),
+        ""
+    );
+}
+
+#[test]
+fn tidy_abandons_copies_of_trunk_commits_that_trunk_changed_since() {
+    let f = Fixture::new();
+    let w = f.clone("w");
+    on(&w.tools, None).unwrap();
+    w.change("b", "Add b");
+    w.change("e", "Add e");
+    push(&w.tools, Some("feat")).unwrap();
+    // Local copies: b reworded, e with other content.
+    w.jj(&["describe", "-r", "@--", "-m", "Add b, reworded"]);
+    w.write("e", "e, amended");
+    w.jj(&["squash", "--into", "@-"]);
+    let origin = f.path().join("origin.git");
+    cmd(
+        &origin,
+        "git",
+        &["update-ref", "refs/heads/main", "refs/heads/feat"],
+    );
+    // Trunk changes b's lines after it: a copy of b on trunk conflicts.
+    let other = f.clone("other");
+    on(&other.tools, None).unwrap();
+    other.write("b", "b2");
+    other.jj(&["commit", "-m", "Change b"]);
+    push(&other.tools, None).unwrap();
+    w.jj(&["git", "fetch"]);
+
+    let changes = || {
+        w.jj(&[
+            "log",
+            "--no-graph",
+            "-r",
+            "mutable() & divergent()",
+            "-T",
+            r#"description.first_line() ++ "\n""#,
+        ])
+    };
+    assert_eq!(changes(), "Add e\nAdd b, reworded\n");
+    tidy(&w.tools, false, false, &mut |_| panic!("no workspaces")).unwrap();
+    // e's copy holds other work: it stays, on trunk, where it conflicts
+    // with its twin.
+    assert_eq!(changes(), "Add e\n");
+    assert_eq!(
+        w.jj(&[
+            "log",
+            "--no-graph",
+            "-r",
+            "@- & conflicts()",
+            "-T",
+            r#"description.first_line() ++ "\n""#
+        ]),
+        "Add e\n"
+    );
+    assert_eq!(
+        w.graph()[2..],
+        ["Change b | main", "Add e |", "Add b |", "init |"]
+    );
+}
+
 /// A clone with `Add b` on `feat`, squash-merged on origin's main by
 /// someone else as `Add b (#1)`, which the clone has not fetched.
 fn merged_upstream(f: &Fixture) -> Repo {
