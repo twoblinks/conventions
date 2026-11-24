@@ -68,7 +68,10 @@ what is provably merged or unused, and report the rest.
   `<change>/0` next to the immutable `<change>/1`, often a whole chain, with
   different trees. The local trunk bookmark can end up on such a copy
   (`main*`). Find them: a mutable divergent commit whose change id also has
-  an immutable commit (`change_id(<id>) & immutable()`).
+  an immutable commit (`change_id(<id>) & immutable()`). `jj tidy`
+  abandons the copies that make the same changes as their twin on trunk
+  and names the others ("keeping ...: a copy of a trunk commit with other
+  changes").
   - Fix the local trunk bookmark: `jj bookmark set main -r main@origin
     --allow-backwards`.
   - Work on top of a copy goes back onto the real commit: `jj rebase -r

@@ -63,9 +63,13 @@ Pull requests from forks are not supported.
 Cleaning up: `jj tidy` abandons the local changes whose content is already
 on trunk, such as squash-merged pull requests, in all stacks, not only below
 `@`. It finds them by rebasing every stack onto trunk in an operation that
-is never integrated; the changes that become empty there are merged. The
-rest stays where it is, and their bookmarks are deleted locally (on origin
-GitHub usually deletes merged branches). To delete a remaining remote
+is never integrated; the changes that become empty there are merged. So
+are divergent copies of a trunk commit, which jj can leave when it
+reconciles concurrent operations, if they make the same changes
+(`jj interdiff`; descriptions do not count): the trial rebase misses those
+whose lines trunk changed since. Tidy keeps and names a copy with other
+changes. Other changes stay where they are. The merged changes' bookmarks
+are deleted locally (on origin GitHub usually deletes merged branches). To delete a remaining remote
 branch, name it: `jj bookmark delete <name>`, then `jj git push -b <name>`.
 Check that "Changes to push" lists only the intended bookmarks. In a shared
 repository, `jj git push --deleted` or `--all` can publish deletions that

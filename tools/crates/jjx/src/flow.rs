@@ -232,7 +232,8 @@ fn pull_here(tools: &Tools, target: Option<&str>) -> Result<(), String> {
 /// `jj tidy`: fetch and abandon the local changes that are already on
 /// trunk, e.g. squash-merged. Finds them by rebasing all local stacks onto
 /// trunk in an operation that is never integrated: the changes that become
-/// empty there are merged. Changes on top of merged ones move onto trunk,
+/// empty there are merged, and so are divergent copies of trunk commits
+/// with the same changes. Changes on top of merged ones move onto trunk,
 /// everything else stays where it is. Then offers to remove the other
 /// workspaces that hold nothing else; `confirm` asks. `offline` skips the
 /// fetch; so does a fetch that cannot reach origin.
@@ -257,12 +258,11 @@ pub(crate) fn tidy(
         merged.as_deref(),
     ));
     if let Some(merged) = merged {
-        let revset = format!("({merged}) & mutable()");
         if dry_run {
-            print!("{}", tools.jj(&["log", "-r", &revset])?);
+            print!("{}", tools.jj(&["log", "-r", &merged])?);
         } else {
             onto_trunk(tools, &merged)?;
-            tools.jj_run(&["abandon", &revset])?;
+            tools.jj_run(&["abandon", &merged])?;
         }
     }
     let removed = workspaces::remove_confirmed(tools, &removable, dry_run, confirm);
@@ -351,30 +351,49 @@ fn track_pushed(tools: &Tools, dry_run: bool) -> Result<(), String> {
 /// would put them on the merged changes' old parents, where changes to the
 /// merged files conflict. They keep the other unmerged changes below them.
 fn onto_trunk(tools: &Tools, merged: &str) -> Result<(), String> {
+    // By commit ID, which a change ID is not: it may also name a divergent
+    // twin. No root descends from another, so rebasing one keeps the
+    // others' IDs.
     let roots = lines(&log(
         tools,
         &format!("roots(({merged}):: ~ ({merged}))"),
-        r#"change_id ++ "\n""#,
+        r#"commit_id ++ "\n""#,
     )?);
-    // By change ID: a rebase rewrites commits, and with them their IDs.
-    for root in roots.iter().map(|c| format!("change_id({c})")) {
-        let dest = format!("heads((::({root})- ~ ::trunk() ~ ({merged})) | trunk())");
-        tools.jj_run(&["rebase", "-s", &root, "-d", &dest])?;
+    for root in &roots {
+        let dest = format!("heads((::{root}- ~ ::trunk() ~ ({merged})) | trunk())");
+        tools.jj_run(&["rebase", "-s", root, "-d", &dest])?;
     }
     Ok(())
 }
 
-/// The local changes that are already on trunk, as a revset.
+/// The local changes that are already on trunk, as a revset of their
+/// mutable commits, or `None` when there are none. By change ID, which
+/// stays when `onto_trunk` rewrites them; `& mutable()`, as the change ID
+/// of a divergent copy also names its twin on trunk.
 fn merged(tools: &Tools) -> Result<Option<String>, String> {
-    let change_ids = r#"change_id ++ "\n""#;
-    // Not `trunk()..mutable()`: that holds the immutable commits below
-    // mutable ones, e.g. someone else's branch under a working copy, and
-    // jj refuses to rebase them.
-    let before = lines(&log(tools, LOCAL, change_ids)?);
-    if before.is_empty() {
+    let local = lines(&log(tools, LOCAL, r#"change_id ++ "\n""#)?);
+    if local.is_empty() {
         eprintln!("jjx: no local changes");
         return Ok(None);
     }
+    let mut merged = emptied_on_trunk(tools, &local)?;
+    let copies = copies_of_trunk(tools, &merged)?;
+    merged.extend(copies);
+    if merged.is_empty() {
+        eprintln!("jjx: nothing merged");
+        return Ok(None);
+    }
+    let changes: Vec<_> = merged.iter().map(|c| format!("change_id({c})")).collect();
+    Ok(Some(format!("({}) & mutable()", changes.join(" | "))))
+}
+
+/// Of the `local` change IDs, those whose changes are all empty when
+/// rebased onto trunk, e.g. squash-merged. Rebases all local stacks onto
+/// trunk in an operation that is never integrated.
+fn emptied_on_trunk(tools: &Tools, local: &[String]) -> Result<Vec<String>, String> {
+    // Not `trunk()..mutable()`: that holds the immutable commits below
+    // mutable ones, e.g. someone else's branch under a working copy, and
+    // jj refuses to rebase them.
     let report = tools.jj_stderr(&[
         "--no-integrate-operation",
         "rebase",
@@ -386,8 +405,7 @@ fn merged(tools: &Tools) -> Result<Option<String>, String> {
     ])?;
     // No operation when all stacks are on trunk already.
     if report.lines().any(|l| l == "Nothing changed.") {
-        eprintln!("jjx: nothing merged");
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let op = report
         .lines()
@@ -402,18 +420,71 @@ fn merged(tools: &Tools) -> Result<Option<String>, String> {
         "-r",
         "mutable()",
         "-T",
-        change_ids,
+        r#"change_id ++ "\n""#,
     ])?);
-    let merged: Vec<_> = before
-        .into_iter()
+    Ok(local
+        .iter()
         .filter(|c| !after.contains(c))
-        .map(|c| format!("change_id({c})"))
-        .collect();
-    if merged.is_empty() {
-        eprintln!("jjx: nothing merged");
-        return Ok(None);
+        .cloned()
+        .collect())
+}
+
+/// The changes whose local commits are all copies of a commit on trunk:
+/// divergent, with the same diff as their twin there. jj leaves them e.g.
+/// when it reconciles concurrent operations. The rebase onto trunk misses
+/// those whose lines trunk changed since: there they conflict. Skips the
+/// changes in `merged`, found so already.
+fn copies_of_trunk(tools: &Tools, merged: &[String]) -> Result<Vec<String>, String> {
+    let copies = lines(&log(
+        tools,
+        &format!("({LOCAL}) & divergent()"),
+        r#"change_id ++ " " ++ commit_id ++ "\n""#,
+    )?);
+    let mut by_change: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (change, commit) in copies.iter().filter_map(|l| l.split_once(' ')) {
+        match by_change.iter_mut().find(|(c, _)| *c == change) {
+            Some((_, commits)) => commits.push(commit),
+            None => by_change.push((change, vec![commit])),
+        }
     }
-    Ok(Some(merged.join(" | ")))
+    let mut copies = Vec::new();
+    for (change, commits) in by_change {
+        if merged.iter().any(|m| m == change) {
+            continue;
+        }
+        let twins = lines(&log(
+            tools,
+            &format!("change_id({change}) & ::trunk()"),
+            r#"commit_id ++ "\n""#,
+        )?);
+        if twins.is_empty() {
+            continue;
+        }
+        let mut same = true;
+        for commit in &commits {
+            let mut matched = false;
+            for twin in &twins {
+                let diff =
+                    tools.jj(&["interdiff", "--from", twin, "--to", commit, "--name-only"])?;
+                if diff.trim().is_empty() {
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                eprintln!(
+                    "jjx: keeping {commit:.12}: a copy of a trunk commit with other changes \
+                     (jj interdiff --from {:.12} --to {commit:.12})",
+                    twins[0]
+                );
+                same = false;
+            }
+        }
+        if same {
+            copies.push(change.to_owned());
+        }
+    }
+    Ok(copies)
 }
 
 /// The nearest pushable commit as a revset of its commit ID.
