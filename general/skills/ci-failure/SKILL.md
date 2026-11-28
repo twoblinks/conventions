@@ -101,14 +101,16 @@ change is worth its code.
 
 ## Fixing
 
-- Never skip, disable or quarantine a test. Never wrap a whole job or
-  test suite in retries; that hides real failures too.
+- Never skip, disable or quarantine a test, and never loosen what it
+  checks. Never wrap a whole job, a test suite or a single assertion in
+  retries; that hides real failures too.
 - Branch from the latest default branch, never push to it. Reproduce the
   failure first where the environment allows it, then run the
   repository's own checks (its `AGENTS.md`).
 - One pull request per root cause. Its description names the run (URL),
   the cause with the evidence from the logs, and how the change was
-  checked. Do not merge it.
+  checked. Do not merge it, unless the repository's conventions let
+  you put your own reviewed pull request on a merge train.
 
 ## Final message
 
