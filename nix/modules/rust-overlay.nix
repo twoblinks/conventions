@@ -10,8 +10,9 @@
 # - pkgs.rustLintToolchain: the same with clippy and rustfmt, for the lint
 #   and the clippy derivations.
 # - pkgs.buildRustCrate, which crate2nix's Cargo.nix uses: builds with it,
-#   and compiles the repository's own crates with
-#   pkgs.rustLocalCrateSettings.
+#   compiles the repository's own crates with pkgs.rustLocalCrateSettings,
+#   and every crate without bitcode in its rlib unless
+#   pkgs.rustEmbedBitcode (on with LTO).
 #   On a nixpkgs whose buildRustCrate has no clippy-driver (`useClippy`,
 #   before 26.11), it is the build-rust-crate of this flake's `nixpkgs`
 #   input with the given nixpkgs' packages: the clippy checks then compile
@@ -62,13 +63,39 @@ let
         ++ lib.optional (release && settings.optLevel != null) "-C opt-level=${toString settings.optLevel}"
         ++ lib.optional (release && hasBin && settings.lto != null) "-C lto=${settings.lto}";
     };
+  # `-C embed-bitcode=no` for crates local or not: the bitcode in an rlib
+  # is read only by LTO, which needs it in every rlib the binary links.
+  # First, so that a crate's own `-C embed-bitcode=yes` wins (rustc takes
+  # the last). The flag reaches the crate's library, binaries and tests;
+  # rustc embeds bitcode only when it writes an rlib. buildRustCrate applies
+  # `crateOverrides` after this, so an override that replaces
+  # `extraRustcOpts` instead of appending to `attrs.extraRustcOpts` drops
+  # the flag for its crate, and a proc macro with
+  # `extraRustcOptsForProcMacro` does not get it (it builds no rlib).
+  bitcodeAttrs =
+    embedBitcode: crate:
+    lib.optionalAttrs (!embedBitcode) {
+      extraRustcOpts = [ "-C embed-bitcode=no" ] ++ (crate.extraRustcOpts or [ ]);
+    };
   # pkgs.buildRustCrate is a functor with `override` (callPackage); Cargo.nix
   # uses it to set `defaultCrateOverrides`, so the wrapper keeps it.
-  withLocalSettings = settings: buildRustCrate: {
-    __functor =
-      _: crate: buildRustCrate (crate // lib.optionalAttrs (isLocal crate) (localAttrs settings crate));
-    override = args: withLocalSettings settings (buildRustCrate.override args);
-  };
+  withSettings =
+    {
+      settings,
+      embedBitcode,
+    }@args:
+    buildRustCrate: {
+      __functor =
+        _: crate:
+        let
+          withBitcode = crate // bitcodeAttrs embedBitcode crate;
+        in
+        assert lib.assertMsg (embedBitcode || settings.lto == null) ''
+          overlays.rust: rustLocalCrateSettings.lto = "${toString settings.lto}" needs the bitcode of every rlib,
+          but rustEmbedBitcode is false. Leave rustEmbedBitcode at its default.'';
+        buildRustCrate (withBitcode // lib.optionalAttrs (isLocal crate) (localAttrs settings withBitcode));
+      override = overrideArgs: withSettings args (buildRustCrate.override overrideArgs);
+    };
   # nixpkgs' buildRustCrate unless it lacks clippy-driver (`useClippy`,
   # nixpkgs 26.11): then the build-rust-crate of the `nixpkgs` input, called
   # with the given nixpkgs' packages as pkgs/top-level/all-packages.nix does
@@ -154,14 +181,26 @@ in
       # inlining; null for none.
       lto = null;
     };
-    buildRustCrate = withLocalSettings final.rustLocalCrateSettings (
-      (buildRustCrateWithClippy final prev).override {
-        rustc = final.rustToolchain;
-        cargo = final.rustToolchain;
-        # clippy-driver for `useClippy`, with the toolchain's sysroot.
-        clippy = final.rustLintToolchain;
-      }
-    );
+    # Whether rlibs carry LLVM bitcode next to the object code, for every
+    # crate buildRustCrate builds. Only LTO reads it (generic and
+    # `#[inline]` code comes from the crate metadata), so it is on with
+    # `rustLocalCrateSettings.lto` and off without. Set it to true where a
+    # crate asks for LTO by itself (`-C lto` in its `extraRustcOpts`).
+    rustEmbedBitcode = final.rustLocalCrateSettings.lto != null;
+    buildRustCrate =
+      withSettings
+        {
+          settings = final.rustLocalCrateSettings;
+          embedBitcode = final.rustEmbedBitcode;
+        }
+        (
+          (buildRustCrateWithClippy final prev).override {
+            rustc = final.rustToolchain;
+            cargo = final.rustToolchain;
+            # clippy-driver for `useClippy`, with the toolchain's sysroot.
+            clippy = final.rustLintToolchain;
+          }
+        );
     rustBuildDirHook = final.makeSetupHook { name = "rust-build-dir-hook"; } ./rust-build-dir-hook.sh;
     rustToolchainPlatform =
       (final.makeRustPlatform {
@@ -201,6 +240,28 @@ in
         src = rustPkgs.writeTextDir "src/main.rs" "fn main() {}";
       };
       codegenUnits = drv: lib.hasInfix "-C codegen-units=16" drv.buildPhase;
+      noBitcode = drv: lib.hasInfix "-C embed-bitcode=no" drv.buildPhase;
+      # With LTO for the binaries of local crates, and with bitcode alone.
+      ltoPkgs = rustPkgs.extend (
+        _: prev: {
+          rustLocalCrateSettings = prev.rustLocalCrateSettings // {
+            lto = "thin";
+          };
+        }
+      );
+      bitcodePkgs = rustPkgs.extend (_: _: { rustEmbedBitcode = true; });
+      # LTO without the bitcode it reads fails evaluation.
+      ltoWithoutBitcode =
+        builtins.tryEval
+          (helloOf (ltoPkgs.extend (_: _: { rustEmbedBitcode = false; }))).drvPath;
+      helloOf =
+        p:
+        p.buildRustCrate {
+          crateName = "hello";
+          version = "0.1.0";
+          src = ../checks/rust-hello;
+        };
+      ltoFixture = ltoPkgs.crate2nixWorkspace { root = ../checks/rust-workspace; };
       # The build directory is mapped in both kinds of builds.
       mapsBuildDir =
         lib.hasInfix "--remap-path-prefix=$NIX_BUILD_TOP=" hello.buildPhase
@@ -437,6 +498,64 @@ in
             exit 1
           fi
           ${hello}/bin/hello
+          touch $out
+        '';
+
+      # Bitcode in rlibs: by default no crate has it, local (greet) or not,
+      # and the flag comes before a crate's own options; with
+      # `rustLocalCrateSettings.lto` every crate has it and hello's binary
+      # is built with LTO over greet's rlib, which fails without its
+      # bitcode; `rustEmbedBitcode = true` keeps it without LTO, false with
+      # `lto` fails evaluation. The section is looked for in ELF objects,
+      # so on Linux only.
+      checks.rust-bitcode =
+        let
+          own = rustPkgs.buildRustCrate {
+            crateName = "hello";
+            version = "0.1.0";
+            src = ../checks/rust-hello;
+            extraRustcOpts = [ "-C embed-bitcode=yes" ];
+          };
+          # Fails unless the rlibs of `drv`'s `lib` output have (`want` 1)
+          # or lack (0) the section `.llvmbc`.
+          bitcode =
+            want: drv:
+            lib.optionalString isLinux ''
+              for rlib in ${drv.lib}/lib/*.rlib; do
+                mkdir members && (cd members && ar x "$rlib")
+                have=0
+                for member in members/*.o; do
+                  if readelf -SW "$member" | grep -qF ' .llvmbc '; then have=1; fi
+                done
+                rm -r members
+                echo "$rlib: bitcode $have, expected ${toString want}"
+                [ "$have" = ${toString want} ]
+              done
+            '';
+        in
+        assert lib.assertMsg (
+          noBitcode hello
+          && noBitcode helloDep
+          && noBitcode (greetOf untimed.members.hello)
+          && lib.hasInfix "-C embed-bitcode=no -C embed-bitcode=yes" own.buildPhase
+        ) "overlays.rust: a crate is built with bitcode, or its own flag does not come last";
+        assert lib.assertMsg (
+          !noBitcode (helloOf ltoPkgs)
+          && !noBitcode ltoFixture.members.hello
+          && lib.hasInfix "-C lto=thin" ltoFixture.members.hello.buildPhase
+          && !noBitcode (greetOf ltoFixture.members.hello)
+          && !lib.hasInfix "-C lto" (greetOf ltoFixture.members.hello).buildPhase
+        ) "overlays.rust: with `lto`, a crate is built without bitcode or a library with LTO";
+        assert lib.assertMsg (
+          !noBitcode (helloOf bitcodePkgs) && !lib.hasInfix "-C lto" (helloOf bitcodePkgs).buildPhase
+        ) "overlays.rust: rustEmbedBitcode does not keep the bitcode, or turns LTO on";
+        assert lib.assertMsg (
+          !ltoWithoutBitcode.success
+        ) "overlays.rust: `lto` with `rustEmbedBitcode = false` evaluates";
+        pkgs.runCommand "rust-bitcode" { nativeBuildInputs = [ pkgs.binutils ]; } ''
+          ${bitcode 0 (greetOf untimed.members.hello)}
+          ${bitcode 1 (greetOf ltoFixture.members.hello)}
+          [ "$(${ltoFixture.members.hello}/bin/hello)" = "$(${untimed.members.hello}/bin/hello)" ]
           touch $out
         '';
 
