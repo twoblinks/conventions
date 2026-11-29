@@ -41,6 +41,22 @@ for _, case in ipairs(cases) do
   check(found, ("%s: no %s diagnostic from %s"):format(file, source or "attached", client))
 end
 
+-- `:edit` reloads the current buffer: the servers detach and attach again,
+-- and their diagnostics come back (init.lua). Both have answered by now.
+vim.cmd.edit("bad.py")
+vim.cmd.edit()
+for _, source in ipairs({ "Ruff", "ty" }) do
+  local found = vim.wait(30000, function()
+    for _, d in ipairs(vim.diagnostic.get(0)) do
+      if d.source == source then
+        return true
+      end
+    end
+    return false
+  end, 100)
+  check(found, "bad.py after :edit: no diagnostic from " .. source)
+end
+
 for _, file in ipairs({ "f.nix", "f.py", "f.txt" }) do
   vim.cmd.edit(file)
   vim.wait(10000, function()
