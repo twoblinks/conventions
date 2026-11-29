@@ -3,6 +3,7 @@
 # configuration adds the host tools. Yazi without its previewers (ffmpeg,
 # ImageMagick, poppler, ...: about 350 MB) unless `yaziPreviewers`: it then
 # previews text only. `htop = null`: none, for a configured one of its own.
+# btop shows NVIDIA GPUs on NixOS with the driver, and Apple Silicon GPUs.
 {
   pkgs,
   yaziPreviewers ? false,
@@ -35,7 +36,10 @@ with pkgs;
   )
 
   # Processes and tracing.
-  btop
+  # btop loads libnvidia-ml at runtime. cudaSupport only adds
+  # /run/opengl-driver/lib, where NixOS puts the driver's libraries, to its
+  # RUNPATH: no CUDA, nothing unfree. Not found elsewhere (dev container).
+  (if stdenv.hostPlatform.isLinux then btop.override { cudaSupport = true; } else btop)
   lsof
   ltrace
   psmisc # killall, fuser, pstree
