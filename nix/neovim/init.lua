@@ -114,6 +114,36 @@ vim.api.nvim_create_autocmd("LspAttach", {
   end,
 })
 
+-- Pull diagnostics after a client detached from a buffer, as `:edit` does
+-- when it reloads one. Neovim 0.12 then drops the buffer's diagnostics
+-- but keeps the server's result id: after attaching again it asks with
+-- that id, the server answers "unchanged" (ty does), and the buffer shows
+-- none of that server's diagnostics until the next change. Ask once more
+-- without the id. TODO: remove once Neovim forgets the id on detach too
+-- (its master branch does).
+local detached = {} -- buffer -> client id -> true
+vim.api.nvim_create_autocmd("LspDetach", {
+  callback = function(args)
+    detached[args.buf] = detached[args.buf] or {}
+    detached[args.buf][args.data.client_id] = true
+  end,
+})
+local on_diagnostic = vim.lsp.handlers["textDocument/diagnostic"]
+vim.lsp.handlers["textDocument/diagnostic"] = function(err, result, ctx)
+  local clients = detached[ctx.bufnr]
+  if result and clients and clients[ctx.client_id] then
+    local client = vim.lsp.get_client_by_id(ctx.client_id)
+    if result.kind == "unchanged" and ctx.params.previousResultId and client then
+      local params = vim.deepcopy(ctx.params)
+      params.previousResultId = nil
+      client:request(ctx.method, params, nil, ctx.bufnr)
+      return
+    end
+    clients[ctx.client_id] = nil
+  end
+  return on_diagnostic(err, result, ctx)
+end
+
 -- In a Bazel workspace with Bazel's builtins and labels. Elsewhere plain
 -- Starlark: starpls would run `bazel info`, and bazelisk download Bazel,
 -- only to fail.
