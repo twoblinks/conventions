@@ -348,6 +348,37 @@ let
       buildRustCrateForPkgsFunc = p: withCrateAttrs lintAttrs (testBuildRustCrate p);
     }).crates.${packageId};
 
+  # The hashes of the git dependencies, for vendoring them (`lint`): from
+  # crate2nix's crate-hashes.json, named `<name>-<version>` as
+  # importCargoLock wants them. Its keys are Cargo package ids,
+  # `<source>#<name>@<version>`, or `<source>#<version>` where the name is
+  # the repository's; `<source>` is the lock's `source` without its
+  # `#<commit>`. String splitting, not a URL parser: both are Cargo's
+  # notation, and the id repeats the lock's source verbatim.
+  gitOutputHashes =
+    let
+      hashesFile = root + "/crate-hashes.json";
+      hashes = if builtins.pathExists hashesFile then lib.importJSON hashesFile else { };
+      gitPackages =
+        lib.filter (p: lib.hasPrefix "git+" (p.source or ""))
+          (lib.importTOML lockFile).package;
+      hashOf =
+        p:
+        let
+          source = lib.head (lib.splitString "#" p.source);
+        in
+        hashes."${source}#${p.name}@${p.version}" or hashes."${source}#${p.version}" or null;
+    in
+    lib.listToAttrs (
+      lib.concatMap (
+        p:
+        let
+          hash = hashOf p;
+        in
+        lib.optional (hash != null) (lib.nameValuePair "${p.name}-${p.version}" hash)
+      ) gitPackages
+    );
+
   # Cargo.nix lists the packages of Cargo.lock, by name and version: it was
   # regenerated after the last change to the lock.
   cargoNixCurrent =
@@ -442,6 +473,7 @@ in
         lockFile
         withClippy
         ;
+      outputHashes = gitOutputHashes;
       rustToolchain = pkgs.rustLintToolchain;
     };
 }

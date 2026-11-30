@@ -3,7 +3,9 @@
 # the network; CI checks them outside the sandbox. Without `withClippy`,
 # rustfmt and cargo deny alone: the crate2nix checks `crate-<m>-clippy` lint
 # then (flake-modules/crate2nix-workspace.nix). `sourceRoot` and `lockFile` for a
-# source rooted above the workspace.
+# source rooted above the workspace. `outputHashes`: the hashes of the git
+# dependencies, as importCargoLock takes them (crate2nixWorkspace passes
+# those of crate-hashes.json).
 {
   lib,
   stdenv,
@@ -14,6 +16,7 @@
   sourceRoot ? null,
   lockFile ? "${src}/Cargo.lock",
   withClippy ? true,
+  outputHashes ? { },
 }:
 let
   rustPlatform = makeRustPlatform {
@@ -28,7 +31,10 @@ stdenv.mkDerivation (
     # The lock's contents, not its path: a path below a source such as
     # `${src}/Cargo.lock` brings all of that source into the vendor
     # directory, which then changes with every file there, a README too.
-    cargoDeps = rustPlatform.importCargoLock { lockFileContents = builtins.readFile lockFile; };
+    cargoDeps = rustPlatform.importCargoLock {
+      lockFileContents = builtins.readFile lockFile;
+      inherit outputHashes;
+    };
     nativeBuildInputs = [
       rustPlatform.cargoSetupHook
       rustToolchain
