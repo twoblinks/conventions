@@ -201,13 +201,15 @@ in
               [ "$(c jt x -r fe)" = feat ]
               [ "$(c jj workspa)" = workspace ]
               complete -p jt | grep -q _jj_conventions_bash'
-            # asession's: names by prefix, without expanding a window name.
+            # asession's: names it takes, by prefix, without expanding a
+            # window name.
             TMUX=1 bash -euc '. ${../asession/asession.bash}
-              tmux() { printf "%s\n" "0 \$(touch pwned)" "0 named win" "1 auto"; }
+              tmux() { printf "%s\n" "0 \$(touch pwned)" "0 named win" "0 named-w" "1 auto"; }
               claude-x() { :; }
               COMP_WORDS=(asession na); COMP_CWORD=1; _asession
-              [ "$(printf "%s|" "''${COMPREPLY[@]}")" = "named|named win|" ]
+              [ "$(printf "%s|" "''${COMPREPLY[@]}")" = "named|named-w|" ]
               COMP_WORDS=(asession ""); COMP_CWORD=1; _asession
+              [ "$(printf "%s|" "''${COMPREPLY[@]}")" = "default|named|named-w|" ]
               COMP_WORDS=(asession x claude-); COMP_CWORD=2; _asession
               [ "''${COMPREPLY[*]}" = claude-x ]'
             [ ! -e pwned ]
@@ -216,7 +218,7 @@ in
             # The system's shell init: in bash the bash completion, in zsh
             # not (it has its own).
             bash -euc '. ${systemInit}; complete -p jt | grep -q _jj_conventions_bash'
-            zsh -fc '. ${systemInit}; (( $+functions[_jj_conventions] )); (( ! $+functions[_jj_conventions_bash] ))'
+            zsh -efc '. ${systemInit}; (( $+functions[_jj_conventions] )); (( ! $+functions[_jj_conventions_bash] ))'
             zsh -fc '. ${../jj/shell.sh}; . ${../jj/shell.zsh}; jt b; [ "$PWD" = "$1/.worktrees/b" ]; jj wr; [ "$PWD" = "$1" ]' - "$root"
             [ "$(jj workspace list -T 'name ++ "\n"')" = default ]
             jj abandon --quiet 'description("Add .envrc")'

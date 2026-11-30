@@ -4,14 +4,16 @@
 # claude-<account> or codex. bash-completion loads it from
 # share/bash-completion/completions.
 #
-# Names are matched by prefix here, not with `compgen -W`, which would
-# expand `$(...)` in a window name that a program in the window chose.
+# Only names that asession takes (NAME in asession.py): a program in a
+# window chooses its name, and readline puts a match on the line unquoted.
+# Matched by prefix, not with `compgen -W`, which expands `$(...)`.
 _asession() {
   local cur=${COMP_WORDS[COMP_CWORD]} line
+  local name='^[A-Za-z0-9_][A-Za-z0-9_.+@/:-]*$'
   COMPREPLY=()
   if ((COMP_CWORD == 1)); then
     while IFS= read -r line; do
-      [[ -n $line && $line == "$cur"* ]] && COMPREPLY+=("$line")
+      [[ $line =~ $name && $line == "$cur"* ]] && COMPREPLY+=("$line")
     done < <(
       {
         command jj workspace list -T 'name ++ "\n"' 2>/dev/null

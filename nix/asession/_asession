@@ -8,6 +8,9 @@ local expl
 if (( CURRENT == 2 )); then
 	names=(${(f)"$(command jj workspace list -T 'name ++ "\n"' 2>/dev/null)"})
 	[[ -n ${TMUX-} ]] && names+=(${${(M)${(f)"$(tmux list-windows -F '#{automatic-rename} #{window_name}' 2>/dev/null)"}:#0 *}#0 })
+	# Only names that asession takes (NAME in asession.py).
+	names=(${(M)names:#[A-Za-z0-9_]*})
+	names=(${names:#*[^A-Za-z0-9_.+@/:-]*})
 	_wanted names expl name compadd -- ${(u)names}
 elif (( CURRENT == 3 )); then
 	agents=(${(k)commands[(I)(claude|codex)(|-*)]} ${(k)functions[(I)(claude|codex)(|-*)]})
