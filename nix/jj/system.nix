@@ -1,5 +1,5 @@
 # NixOS and nix-darwin: jj and the aliases in /etc/jj/conf.d, for every
-# user. User configs override them. The shell functions for bash and zsh, the zsh
+# user. User configs override them. The shell functions for bash and zsh, their
 # completion, and `asession`: in the system profile, an older shell finds it
 # after its dev shell's store paths are collected.
 { config, lib, ... }:
@@ -19,6 +19,7 @@ in
     environment.interactiveShellInit = lib.mkIf cfg.shellIntegration ''
       . ${./shell.sh}
       if [ -n "''${ZSH_VERSION-}" ]; then . ${./shell.zsh}; fi
+      if [ -n "''${BASH_VERSION-}" ]; then . ${./shell.bash}; fi
     '';
   };
 }

@@ -14,13 +14,13 @@ in
       default = true;
     };
     shellIntegration =
-      lib.mkEnableOption "the `jj` and `jt` shell functions for bash and zsh, which change to the workspace of `jj wt` and `jj wr`, and the completion of their names"
+      lib.mkEnableOption "the `jj` and `jt` shell functions for bash and zsh, which change to the workspace of `jj wt` and `jj wr`, and their completion"
       // {
         default = true;
       };
     asession = {
       enable =
-        lib.mkEnableOption "the command `asession NAME [AGENT]`: to the tmux window or iTerm2 tab NAME, or a new one that runs `jt NAME` and the agent (default `claude`), with its zsh completion"
+        lib.mkEnableOption "the command `asession NAME [AGENT]`: to the tmux window or iTerm2 tab NAME, or a new one that runs `jt NAME` and the agent (default `claude`), with its zsh and bash completion"
         // {
           default = cfg.shellIntegration;
           defaultText = lib.literalExpression "config.conventions.jj.shellIntegration";

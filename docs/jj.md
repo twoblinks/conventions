@@ -222,17 +222,20 @@ also defines `jt`. The modules source it in interactive bash and zsh
 it out. Without it, `jj wt` makes the workspace and prints the directory.
 
 With the shell functions, the modules also install `asession` (above) and
-its zsh completion; `conventions.jj.asession.enable = false` leaves it out.
+its zsh and bash completion; `conventions.jj.asession.enable = false` leaves it out.
 It is in the system or user profile, not in the dev shells: a shell keeps
 the store paths of the dev shell it last entered on `PATH`, and once that
 workspace is removed, a garbage collection deletes them.
 
-Completion goes through jj's own, which has to be set up. In zsh,
-`nix/jj/shell.zsh` (sourced by the modules) wraps it, whether from the jj
-package or `source <(COMPLETE=zsh jj)`, once compinit has run. In bash,
-the function completes the names after `jj wt` and `jj wr` only with
-`source <(COMPLETE=bash jj)`: the jj package's script runs jj by its store
-path, past the function.
+Completion of `jj` and `jt` goes through jj's own: a workspace name after
+`jt`, `jj wt` and `jj wr`, a revision after `-r`. In zsh,
+`nix/jj/shell.zsh` (sourced by the modules) wraps jj's completion, whether
+from the jj package or `source <(COMPLETE=zsh jj)`, once compinit has run.
+In bash, `nix/jj/shell.bash` (sourced by the modules) registers its own,
+which asks `jj` from `PATH` (`COMPLETE=bash jj -- ...`); it needs no setup
+and replaces the jj package's script. Drop a `source <(COMPLETE=bash jj)`
+from `~/.bashrc`: it registers jj's own again, which does not complete
+the names after `jj wt` and `jj wr`.
 
 jj cannot override built-in commands with aliases: should jj add one of
 these names, that alias stops working.

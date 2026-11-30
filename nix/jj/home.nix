@@ -1,5 +1,5 @@
 # Home Manager: jj and the aliases in ~/.config/jj/conf.d, next to the user's own
-# config.toml. The shell functions for bash and zsh, the zsh completion, and
+# config.toml. The shell functions for bash and zsh, their completion, and
 # `asession`.
 { config, lib, ... }:
 let
@@ -15,7 +15,10 @@ in
     home.sessionVariables = lib.optionalAttrs (cfg.branchPrefix != null) {
       CONVENTIONS_BRANCH_PREFIX = cfg.branchPrefix;
     };
-    programs.bash.initExtra = lib.mkIf cfg.shellIntegration ". ${./shell.sh}";
+    programs.bash.initExtra = lib.mkIf cfg.shellIntegration ''
+      . ${./shell.sh}
+      . ${./shell.bash}
+    '';
     programs.zsh.initContent = lib.mkIf cfg.shellIntegration ''
       . ${./shell.sh}
       . ${./shell.zsh}

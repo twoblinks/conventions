@@ -1,4 +1,5 @@
-# shellcheck on every *.sh and .envrc of `src`; shfmt on *.sh.
+# shellcheck on every *.sh, *.bash and .envrc of `src`; shfmt on *.sh and
+# *.bash.
 {
   lib,
   runCommand,
@@ -15,6 +16,7 @@ let
       path: type:
       type == "directory"
       || lib.hasSuffix ".sh" path
+      || lib.hasSuffix ".bash" path
       || lib.elem (baseNameOf path) [
         ".envrc"
         ".editorconfig"
@@ -30,7 +32,7 @@ runCommand "lint-shell"
   }
   ''
     cd ${files}
-    find . \( -name '*.sh' -o -name .envrc \) -print0 | xargs -0 -r shellcheck -s bash
-    find . -name '*.sh' -print0 | xargs -0 -r shfmt -d
+    find . \( -name '*.sh' -o -name '*.bash' -o -name .envrc \) -print0 | xargs -0 -r shellcheck -s bash
+    find . \( -name '*.sh' -o -name '*.bash' \) -print0 | xargs -0 -r shfmt -d
     touch $out
   ''
