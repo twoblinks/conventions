@@ -116,7 +116,7 @@ lints; lockFile; timeRustc; repository; }` reads `root/Cargo.nix` (and `Cargo.to
 | `clippy <member>` | The member's lib, bins and tests compiled with clippy-driver, the `[workspace.lints]` of `Cargo.toml` (`lints`) and `-D warnings`, at `-C opt-level=0` (lints run before code generation, and nothing runs the output); nixpkgs 26.11 and later (`clippySupported`). |
 | `cargoNixCurrent` | Fails when `Cargo.nix` does not list the packages of `Cargo.lock`, by name and version. |
 | `checks { testInputs ? { }; tests ? true; clippy ? clippySupported; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member, and `cargo-nix`. |
-| `lint { src; sourceRoot ? null; withClippy ? !clippySupported; }` | `checks/rust-lint.nix`: rustfmt, cargo deny and, with `withClippy`, clippy with cargo; `pkgs.rustLintToolchain`. |
+| `lint { src; sourceRoot ? null; withClippy ? !clippySupported; }` | `checks/rust-lint.nix`: rustfmt, cargo deny and, with `withClippy`, clippy with cargo; `pkgs.rustLintToolchain`. It vendors git dependencies with the hashes of crate2nix's `crate-hashes.json`. |
 
 Tests and clippy build the members with the packages' release settings
 plus `-C debug-assertions=on -C overflow-checks=on`, what `cargo test`'s
