@@ -233,7 +233,9 @@ Completion of `jj` and `jt` goes through jj's own: a workspace name after
 from the jj package or `source <(COMPLETE=zsh jj)`, once compinit has run.
 In bash, `nix/jj/shell.bash` (sourced by the modules) registers its own,
 which asks `jj` from `PATH` (`COMPLETE=bash jj -- ...`); it needs no setup
-and replaces the jj package's script.
+and replaces the jj package's script. Drop a `source <(COMPLETE=bash jj)`
+from `~/.bashrc`: it registers jj's own again, which does not complete
+the names after `jj wt` and `jj wr`.
 
 jj cannot override built-in commands with aliases: should jj add one of
 these names, that alias stops working.
