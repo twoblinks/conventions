@@ -1,5 +1,5 @@
-# `asession NAME [AGENT]` (asession.py) with its zsh completion, tmux and
-# jj from PATH, and iTerm2's Python API where nixpkgs has it (macOS).
+# `asession NAME [AGENT]` (asession.py) with its zsh and bash completion,
+# tmux and jj from PATH, and iTerm2's Python API where nixpkgs has it (macOS).
 {
   lib,
   python3,
@@ -18,11 +18,12 @@ runCommand "asession"
     meta.description = "tmux window or iTerm2 tab per jj workspace, with an agent in it";
   }
   ''
-    mkdir -p "$out/bin" "$out/share/zsh/site-functions"
+    mkdir -p "$out/bin" "$out/share/zsh/site-functions" "$out/share/bash-completion/completions"
     {
       echo '#!${lib.getExe python}'
       cat ${./asession.py}
     } > "$out/bin/asession"
     chmod +x "$out/bin/asession"
     cp ${./_asession} "$out/share/zsh/site-functions/_asession"
+    cp ${./asession.bash} "$out/share/bash-completion/completions/asession"
   ''

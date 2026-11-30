@@ -104,14 +104,15 @@ in
           # Without the shell functions, no `asession`: it types `jt`.
           bare = evalWith { conventions.jj.shellIntegration = false; } ../jj/system.nix systemStubs;
           shellInit = ". ${../jj/shell.sh}";
-          # Sources shell.sh, and shell.zsh (in zsh only, for the system).
+          # Sources shell.sh, and shell.zsh or shell.bash (for the system:
+          # each in its shell only).
           sources =
-            text:
+            file: text:
             let
               lines = lib.splitString "\n" text;
             in
             lib.elem shellInit lines
-            && lib.any (line: lib.hasSuffix ". ${../jj/shell.zsh}" (lib.removeSuffix "; fi" line)) lines;
+            && lib.any (line: lib.hasSuffix ". ${file}" (lib.removeSuffix "; fi" line)) lines;
         in
         assert
           system.environment.systemPackages == [
@@ -125,10 +126,11 @@ in
           ];
         assert bare.environment.systemPackages == [ config.packages.jujutsu ];
         assert system.environment.etc."jj/conf.d/conventions.toml".source == configFile;
-        assert sources system.environment.interactiveShellInit;
+        assert sources ../jj/shell.zsh system.environment.interactiveShellInit;
+        assert sources ../jj/shell.bash system.environment.interactiveShellInit;
         assert home.xdg.configFile."jj/conf.d/conventions.toml".source == configFile;
-        assert home.programs.bash.initExtra == shellInit;
-        assert sources home.programs.zsh.initContent;
+        assert sources ../jj/shell.bash home.programs.bash.initExtra;
+        assert sources ../jj/shell.zsh home.programs.zsh.initContent;
         assert system.environment.variables == { } && home.home.sessionVariables == { };
         assert prefixedSystem.environment.variables == { CONVENTIONS_BRANCH_PREFIX = "jdoe/"; };
         assert prefixedHome.home.sessionVariables == { CONVENTIONS_BRANCH_PREFIX = "jdoe/"; };
@@ -184,6 +186,22 @@ in
             bash -euc '. ${../jj/shell.sh}; cd sub; jt a; [ "$PWD" = "$1/.worktrees/a/sub" ]; jj wt; [ "$PWD" = "$1/sub" ]' - "$root"
             bash -euc '. ${../jj/shell.sh}; cd .worktrees/a/sub; jj wr; [ "$PWD" = "$1/sub" ]' - "$root"
             [ ! -e .worktrees/a ]
+            # bash completion: workspace names after `jt` and `jj wr`, a
+            # revision after `-r`, the rest from jj.
+            jj workspace add --quiet --name named .worktrees/named
+            bash -euc '. ${../jj/shell.sh}; . ${../jj/shell.bash}
+              c() {
+                COMP_WORDS=("$@"); COMP_CWORD=$((''${#COMP_WORDS[@]} - 1)); COMP_TYPE=9; COMPREPLY=()
+                _jj_conventions_bash "$1" "''${COMP_WORDS[COMP_CWORD]}" "''${COMP_WORDS[COMP_CWORD - 1]}" || true
+                printf "%s\n" "''${COMPREPLY[@]}"
+              }
+              [ "$(c jt na)" = named ]
+              [ "$(c jj wr na)" = named ]
+              [ "$(c jt x -r fe)" = feat ]
+              [ "$(c jj workspa)" = workspace ]
+              complete -p jt | grep -q _jj_conventions_bash'
+            jj workspace forget named
+            rm -rf .worktrees/named
             zsh -fc '. ${../jj/shell.sh}; . ${../jj/shell.zsh}; jt b; [ "$PWD" = "$1/.worktrees/b" ]; jj wr; [ "$PWD" = "$1" ]' - "$root"
             [ "$(jj workspace list -T 'name ++ "\n"')" = default ]
             jj abandon --quiet 'description("Add .envrc")'
