@@ -122,9 +122,9 @@ in
           crate2nixClippy =
             lib.mkEnableOption "a `crate-<member>-clippy` check per member against the built dependencies; `rust-lint` then skips clippy"
             // {
-              # `clippySupported` of pkgs.crate2nixWorkspace.
-              default = lib.versionAtLeast pkgs.lib.trivial.release "26.11";
-              defaultText = lib.literalMD "whether nixpkgs' `buildRustCrate` has clippy (26.11 and later)";
+              # overlays.rust gives buildRustCrate clippy on a nixpkgs
+              # without it.
+              default = true;
             };
           repository = lib.mkOption {
             type = lib.types.nullOr (
