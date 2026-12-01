@@ -12,6 +12,14 @@
 # - pkgs.buildRustCrate, which crate2nix's Cargo.nix uses: builds with it,
 #   and compiles the repository's own crates with
 #   pkgs.rustLocalCrateSettings.
+#   On a nixpkgs whose buildRustCrate has no clippy-driver (`useClippy`,
+#   before 26.11), it is the build-rust-crate of this flake's `nixpkgs`
+#   input with the given nixpkgs' packages: the clippy checks then compile
+#   against the same dependency derivations as the packages. The crates of
+#   such a nixpkgs then follow the `nixpkgs` input: an update of it that
+#   changes build-rust-crate or lib/systems/rustc-target-env.nix rebuilds
+#   them all, and one that no longer fits the older nixpkgs fails their
+#   evaluation (check rust-crate2nix-stable).
 # - pkgs.crate2nixWorkspace { root; ... }: a workspace from its committed
 #   Cargo.nix: the members' packages, each member's tests and clippy, the
 #   lint, and the check that Cargo.nix is current
@@ -61,6 +69,58 @@ let
       _: crate: buildRustCrate (crate // lib.optionalAttrs (isLocal crate) (localAttrs settings crate));
     override = args: withLocalSettings settings (buildRustCrate.override args);
   };
+  # nixpkgs' buildRustCrate unless it lacks clippy-driver (`useClippy`,
+  # nixpkgs 26.11): then the build-rust-crate of the `nixpkgs` input, called
+  # with the given nixpkgs' packages as pkgs/top-level/all-packages.nix does
+  # (its rustc and cargo do not matter: the overlay replaces both).
+  hasClippy = buildRustCrate: lib.functionArgs buildRustCrate.override ? clippy;
+  buildRustCrateWithClippy =
+    final: prev:
+    if hasClippy prev.buildRustCrate then
+      prev.buildRustCrate
+    else
+      let
+        stdenv = withTargetEnv (
+          if final.stdenv.hostPlatform.libc == null then final.stdenvNoCC else final.stdenv
+        );
+        newer = final.callPackage "${inputs.nixpkgs}/pkgs/build-support/rust/build-rust-crate" {
+          inherit stdenv;
+        };
+      in
+      assert lib.assertMsg (hasClippy newer)
+        "overlays.rust: neither the given nixpkgs nor the conventions' `nixpkgs` input has buildRustCrate with clippy-driver (`useClippy`, nixpkgs 26.11 and later)";
+      newer;
+  # That build-rust-crate sets `CARGO_CFG_TARGET_ENV` from the platform's
+  # `rust.platform.env` (Rust's `target_env`), which an older nixpkgs' lib
+  # lacks: the value the `nixpkgs` input's lib gives it. The build
+  # platform gets it too when it is the host platform: build-rust-crate
+  # compares the two to tell a cross build. The stdenv's mkDerivation
+  # stays, so its derivations are the same.
+  withTargetEnv =
+    stdenv:
+    let
+      inherit (stdenv) hostPlatform buildPlatform;
+      targetEnv = import "${inputs.nixpkgs}/lib/systems/rustc-target-env.nix";
+      withEnv =
+        platform:
+        platform
+        // {
+          rust = platform.rust // {
+            platform = platform.rust.platform // {
+              env = targetEnv.${platform.rust.rustcTargetSpec} or "";
+            };
+          };
+        };
+      host = withEnv hostPlatform;
+    in
+    if hostPlatform.rust.platform ? env then
+      stdenv
+    else
+      stdenv
+      // {
+        hostPlatform = host;
+        buildPlatform = if buildPlatform == hostPlatform then host else buildPlatform;
+      };
   toolchain =
     final: components:
     final.callPackage ../flake-modules/rust-toolchain.nix {
@@ -95,9 +155,11 @@ in
       lto = null;
     };
     buildRustCrate = withLocalSettings final.rustLocalCrateSettings (
-      prev.buildRustCrate.override {
+      (buildRustCrateWithClippy final prev).override {
         rustc = final.rustToolchain;
         cargo = final.rustToolchain;
+        # clippy-driver for `useClippy`, with the toolchain's sysroot.
+        clippy = final.rustLintToolchain;
       }
     );
     rustBuildDirHook = final.makeSetupHook { name = "rust-build-dir-hook"; } ./rust-build-dir-hook.sh;
@@ -331,6 +393,14 @@ in
           lockFile = staleLock;
         }).cargoNixCurrent.drvPath
       );
+      # The fixture on the stable nixpkgs (`nixpkgs-stable`), whose
+      # buildRustCrate may have no clippy of its own.
+      stablePkgs =
+        inputs.nixpkgs-stable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.extend
+          inputs.self.overlays.rust;
+      stableFixture = stablePkgs.crate2nixWorkspace { root = ../checks/rust-workspace; };
+      stableClippy = stableFixture.clippy "hello";
+      stableRepository = (stablePkgs.crate2nixWorkspace repositoryArgs).members.hello;
     in
     {
       # The binaries start without LD_LIBRARY_PATH: on Linux, RUNPATH names
@@ -386,14 +456,11 @@ in
           timedRust fixture.members.hello != null
           && timedRust (greetOf fixture.members.hello) != null
           && timedRust untimed.members.hello == null
-          && (
-            !fixture.clippySupported
-            || lib.elem "${rustPkgs.rustLintToolchain}" (map toString (timedRust helloClippy).paths)
-          )
+          && lib.elem "${rustPkgs.rustLintToolchain}" (map toString (timedRust helloClippy).paths)
         ) "crate2nixWorkspace: timeRustc wraps the wrong rustc";
         pkgs.runCommand "rust-timed" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
           : ${onTimedRustc (greetOf fixture.members.hello)}
-          ${lib.optionalString fixture.clippySupported ": ${onTimedRustc helloClippy}"}
+          : ${onTimedRustc helloClippy}
           cmp ${fixture.members.hello}/bin/hello ${untimed.members.hello}/bin/hello
           # The wrapper's own remap (of the real toolchain) is not tested:
           # without rust-src no path of the toolchain reaches the outputs. It
@@ -428,28 +495,28 @@ in
             "cargo-nix"
             "crate-hello"
           ]
-          ++ lib.optional fixture.clippySupported "crate-hello-clippy"
-          ++ [ "crate-hello-test" ]
+          ++ [
+            "crate-hello-clippy"
+            "crate-hello-test"
+          ]
         ) "crate2nixWorkspace: checks are named differently";
         assert lib.assertMsg (
-          !fixture.clippySupported
-          || (
-            helloClippy.name == "rust_hello-0.1.0-clippy"
-            && has ''RUSTC_DRIVER="clippy-driver"'' helloClippy
-            && has "build_bin_test" helloClippy
-            && has "-D warnings" helloClippy
-            && has "-W clippy::pedantic" helloClippy
-            && has "-D unsafe_code" helloClippy
-            && has "-C debug-assertions=on" helloClippy
-            && has "-C opt-level=0" helloClippy
-            && helloClippy.capLints == "forbid"
-            && lib.elem rustPkgs.rustLintToolchain helloClippy.nativeBuildInputs
-            && !has "clippy-driver" (greetOf helloClippy)
-            # The tests' `CARGO_MANIFEST_DIR` is the source in the store (the
-            # fixture's test reads tests/fixtures/name.txt through it).
-            && helloClippy.postConfigure == "\nexport CARGO_MANIFEST_DIR=${fixture.members.hello.src}\n"
-            && !lib.hasInfix "CARGO_MANIFEST_DIR" (fixture.members.hello.postConfigure or "")
-          )
+          helloClippy.name == "rust_hello-0.1.0-clippy"
+          && has ''RUSTC_DRIVER="clippy-driver"'' helloClippy
+          && lib.hasInfix "export RUSTC_DRIVER" helloClippy.preBuild
+          && has "build_bin_test" helloClippy
+          && has "-D warnings" helloClippy
+          && has "-W clippy::pedantic" helloClippy
+          && has "-D unsafe_code" helloClippy
+          && has "-C debug-assertions=on" helloClippy
+          && has "-C opt-level=0" helloClippy
+          && helloClippy.capLints == "forbid"
+          && lib.elem rustPkgs.rustLintToolchain helloClippy.nativeBuildInputs
+          && !has "clippy-driver" (greetOf helloClippy)
+          # The tests' `CARGO_MANIFEST_DIR` is the source in the store (the
+          # fixture's test reads tests/fixtures/name.txt through it).
+          && helloClippy.postConfigure == "\nexport CARGO_MANIFEST_DIR=${fixture.members.hello.src}\n"
+          && !lib.hasInfix "CARGO_MANIFEST_DIR" (fixture.members.hello.postConfigure or "")
         ) "crate2nixWorkspace: the clippy derivation has the wrong flags";
         assert lib.assertMsg (
           has "rust_hello-0.1.0-test" helloTest
@@ -475,7 +542,9 @@ in
             cargo-nix = fixture.cargoNixCurrent;
             test = fixture.test "hello" { };
           }
-          // lib.optionalAttrs fixture.clippySupported { clippy = helloClippy; }
+          // {
+            clippy = helloClippy;
+          }
         );
 
       # crate2nixWorkspace's `repository`: file!() of the local crates
@@ -496,26 +565,20 @@ in
         assert lib.assertMsg (
           nullRepository.members.hello.drvPath == untimed.members.hello.drvPath
           && (nullRepository.test "hello" { }).drvPath == (untimed.test "hello" { }).drvPath
-          && (
-            !fixture.clippySupported
-            || (nullRepository.clippy "hello").drvPath == (untimed.clippy "hello").drvPath
-          )
+          && (nullRepository.clippy "hello").drvPath == (untimed.clippy "hello").drvPath
         ) "crate2nixWorkspace: `repository = null` changes the derivations";
         assert lib.assertMsg (
           lib.hasPrefix "echo hello: own preConfigure\n" hello.preConfigure
           && has "-C debug-assertions=on" hello
         ) "crate2nixWorkspace: `repository` drops a crate's own override";
         assert lib.assertMsg (
-          !fixture.clippySupported
-          || (
-            lib.all (name: (depOf name hello).drvPath == (depOf name repositoryClippy).drvPath) [
-              "fetched"
-              "flat"
-              "greet"
-            ]
-            && repositoryClippy.preConfigure == hello.preConfigure
-            && repositoryClippy.TWOBLINKS_CRATE_PATH == hello.TWOBLINKS_CRATE_PATH
-          )
+          lib.all (name: (depOf name hello).drvPath == (depOf name repositoryClippy).drvPath) [
+            "fetched"
+            "flat"
+            "greet"
+          ]
+          && repositoryClippy.preConfigure == hello.preConfigure
+          && repositoryClippy.TWOBLINKS_CRATE_PATH == hello.TWOBLINKS_CRATE_PATH
         ) "crate2nixWorkspace: the clippy graph has other remaps or dependencies";
         assert lib.assertMsg (
           !outsideRoot.success
@@ -539,7 +602,31 @@ in
           }
           grep -F 'the local crate greet builds in' ${deepSource.out}/testBuildFailure.log
           : ${repositoryFixture.test "hello" { }}
-          ${lib.optionalString fixture.clippySupported ": ${repositoryClippy}"}
+          : ${repositoryClippy}
+          touch $out
+        '';
+
+      # overlays.rust on the stable nixpkgs: a native build, not taken
+      # for a cross build (no `--target`); the clippy derivation runs
+      # clippy-driver, for the binary's tests too, with the stable packages
+      # (stdenv), and its dependency is the package's derivation;
+      # `repository`'s file!() paths as on the unstable one. Built: the
+      # package, clippy and the paths.
+      checks.rust-crate2nix-stable =
+        assert lib.assertMsg (
+          !has "--target" stableFixture.members.hello
+          && !has "--target" (greetOf stableFixture.members.hello)
+          && has ''RUSTC_DRIVER="clippy-driver"'' stableClippy
+          && has "build_bin_test" stableClippy
+          && lib.hasInfix "export RUSTC_DRIVER" stableClippy.preBuild
+          && stableClippy.stdenv == stablePkgs.stdenv
+          && stableFixture.members.hello.stdenv == stablePkgs.stdenv
+          && (greetOf stableFixture.members.hello).drvPath == (greetOf stableClippy).drvPath
+        ) "overlays.rust: on the stable nixpkgs, clippy is missing or builds on other derivations";
+        pkgs.runCommand "rust-crate2nix-stable" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
+          : ${stableFixture.members.hello} ${stableClippy}
+          ${stableRepository}/bin/hello --locations > locations
+          diff -u ${repositoryLocations} locations
           touch $out
         '';
     };

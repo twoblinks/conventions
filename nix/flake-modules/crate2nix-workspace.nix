@@ -293,8 +293,6 @@ let
         env = (old.env or { }) // env;
       });
 
-  # buildRustCrate's clippy-driver (`useClippy`) exists since nixpkgs 26.11.
-  clippySupported = lib.versionAtLeast pkgs.lib.trivial.release "26.11";
   clippyMember =
     name:
     let
@@ -337,16 +335,23 @@ let
           ];
         };
     in
-    assert lib.assertMsg clippySupported ''
-      crate2nixWorkspace.clippy: buildRustCrate of nixpkgs ${pkgs.lib.trivial.release} has no clippy-driver
-      (`useClippy`, nixpkgs 26.11 and later); use `lint` with `withClippy = true` instead.'';
     (cargoNix.internal.builtRustCratesWithFeatures {
       inherit packageId;
       features = [ "default" ];
       runTests = true;
       # lintAttrs' `rust` first, so that timeRustc times it.
       buildRustCrateForPkgsFunc = p: withCrateAttrs lintAttrs (testBuildRustCrate p);
-    }).crates.${packageId};
+    }).crates.${packageId}.overrideAttrs
+      (old: {
+        # Works around nixpkgs' build-crate.nix, which compiles the binaries
+        # (with `buildTests`, their unit tests) in subshells of make, which
+        # see only exported variables, and does not export its
+        # RUSTC_DRIVER: they would compile with rustc. Its assignment after
+        # preBuild keeps the export. On the derivation, so that an override
+        # of preBuild in `crateOverrides` keeps it. Remove once nixpkgs
+        # exports RUSTC_DRIVER.
+        preBuild = (old.preBuild or "") + "\nexport RUSTC_DRIVER\n";
+      });
 
   # The hashes of the git dependencies, for vendoring them (`lint`): from
   # crate2nix's crate-hashes.json, named `<name>-<version>` as
@@ -405,7 +410,6 @@ in
   inherit
     members
     test
-    clippySupported
     cargoNixCurrent
     ;
   clippy = clippyMember;
@@ -440,7 +444,7 @@ in
     {
       testInputs ? { },
       tests ? true,
-      clippy ? clippySupported,
+      clippy ? true,
     }:
     lib.concatMapAttrs (
       name: m:
@@ -464,7 +468,7 @@ in
     {
       src,
       sourceRoot ? null,
-      withClippy ? !clippySupported,
+      withClippy ? false,
     }:
     pkgs.callPackage ../checks/rust-lint.nix {
       inherit
