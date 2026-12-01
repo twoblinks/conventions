@@ -504,7 +504,8 @@ in
           helloClippy.name == "rust_hello-0.1.0-clippy"
           && has ''RUSTC_DRIVER="clippy-driver"'' helloClippy
           && lib.hasInfix "export RUSTC_DRIVER" helloClippy.preBuild
-          && has "build_bin_test" helloClippy
+          && has "\\tbuild_bin_test \"%s\"" helloClippy
+          && !has "\\tbuild_bin_test \"%s\"" fixture.members.hello
           && has "-D warnings" helloClippy
           && has "-W clippy::pedantic" helloClippy
           && has "-D unsafe_code" helloClippy
@@ -617,7 +618,8 @@ in
           !has "--target" stableFixture.members.hello
           && !has "--target" (greetOf stableFixture.members.hello)
           && has ''RUSTC_DRIVER="clippy-driver"'' stableClippy
-          && has "build_bin_test" stableClippy
+          && has "\\tbuild_bin_test \"%s\"" stableClippy
+          && !has "\\tbuild_bin_test \"%s\"" stableFixture.members.hello
           && lib.hasInfix "export RUSTC_DRIVER" stableClippy.preBuild
           && stableClippy.stdenv == stablePkgs.stdenv
           && stableFixture.members.hello.stdenv == stablePkgs.stdenv
