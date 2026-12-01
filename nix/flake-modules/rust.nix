@@ -18,7 +18,21 @@
 { lib, flake-parts-lib, ... }:
 let
   # fenix's stable with `components`, rust-lld wrapped on Linux.
-  fenixStable = pkgs: pkgs.callPackage ./rust-toolchain.nix { inherit (conventions.inputs) fenix; };
+  fenixStable =
+    pkgs: targets:
+    pkgs.callPackage ./rust-toolchain.nix {
+      inherit (conventions.inputs) fenix;
+      inherit targets;
+    };
+  # The dev shell's components.
+  components = [
+    "cargo"
+    "clippy"
+    "rust-analyzer"
+    "rust-src"
+    "rustc"
+    "rustfmt"
+  ];
   crateOverridesOption =
     description:
     lib.mkOption {
@@ -45,18 +59,27 @@ in
           // {
             default = true;
           };
+        targets = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          example = [ "wasm32-unknown-unknown" ];
+          description = "Compile targets besides the host's whose standard library `targetToolchain` (the dev shell's) has, e.g. for wasm.";
+        };
         toolchain = lib.mkOption {
           type = lib.types.package;
-          default = fenixStable pkgs [
-            "cargo"
-            "clippy"
-            "rust-analyzer"
-            "rust-src"
-            "rustc"
-            "rustfmt"
-          ];
+          default = fenixStable pkgs [ ] components;
           defaultText = lib.literalMD "fenix's latest stable with cargo, clippy, rust-analyzer, rust-src, rustc and rustfmt (`rust-toolchain.nix`)";
-          description = "Rust toolchain for the dev shell and builds, e.g. crate2nix's `buildRustCrate`.";
+          description = "Rust toolchain for builds for the host, e.g. crate2nix's `buildRustCrate`. Without `targets`, so that adding one rebuilds no crate for the host.";
+        };
+        targetToolchain = lib.mkOption {
+          type = lib.types.package;
+          default =
+            if config.conventions.rust.targets == [ ] then
+              config.conventions.rust.toolchain
+            else
+              fenixStable pkgs config.conventions.rust.targets components;
+          defaultText = lib.literalMD "`toolchain` with the standard library of `targets`";
+          description = "Rust toolchain of the dev shell, and for builds for `targets` (e.g. a crate2nix workspace built for wasm).";
         };
         workspace = {
           enable =
@@ -194,7 +217,7 @@ in
       lib.mkMerge [
         {
           devshell.packages = [
-            cfg.toolchain
+            cfg.targetToolchain
             pkgs.cargo-deny
             # Linker for crates; mkShellNoCC has no compiler.
             pkgs.stdenv.cc
@@ -202,7 +225,7 @@ in
           # Rust's std links libiconv on macOS; the cc wrapper adds `-L` for
           # the shell's packages only.
           ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.libiconv;
-          devshell.env.RUST_SRC_PATH = "${cfg.toolchain}/lib/rustlib/src/rust/library";
+          devshell.env.RUST_SRC_PATH = "${cfg.targetToolchain}/lib/rustlib/src/rust/library";
           checks.module-rust = moduleCheck {
             name = "rust";
             modules = [ module ];
@@ -214,6 +237,21 @@ in
               [ "$(cargo run --quiet --offline)" = "Hello, world!" ]
               [ -f "$RUST_SRC_PATH/core/src/lib.rs" ]
               rust-analyzer --version
+            '';
+          };
+          # `targets`: the toolchain builds for wasm, linked by its own
+          # rust-lld.
+          checks.module-rust-targets = moduleCheck {
+            name = "rust-targets";
+            modules = [
+              module
+              { perSystem.conventions.rust.targets = [ "wasm32-unknown-unknown" ]; }
+            ];
+            script = ''
+              cargo new --quiet --vcs none hello
+              cd hello
+              cargo build --quiet --offline --target wasm32-unknown-unknown
+              [ -f target/wasm32-unknown-unknown/debug/hello.wasm ]
             '';
           };
         }
