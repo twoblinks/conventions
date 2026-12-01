@@ -3,7 +3,10 @@
 # builds, e.g. a NixOS module that builds a crate with the host's pkgs. See
 # the skill `rust-build`.
 #
-# - pkgs.rustToolchain: rustc and cargo (flake-modules/rust-toolchain.nix).
+# - pkgs.rustToolchain: rustc and cargo (flake-modules/rust-toolchain.nix),
+#   with the standard library of `pkgs.rustTargets` besides the host's
+#   (default none; an overlay of your own, applied after this one, sets
+#   e.g. `[ "wasm32-unknown-unknown" ]`).
 # - pkgs.rustLintToolchain: the same with clippy and rustfmt, for the lint
 #   and the clippy derivations.
 # - pkgs.buildRustCrate, which crate2nix's Cargo.nix uses: builds with it,
@@ -60,10 +63,14 @@ let
   };
   toolchain =
     final: components:
-    final.callPackage ../flake-modules/rust-toolchain.nix { inherit (inputs) fenix; } components;
+    final.callPackage ../flake-modules/rust-toolchain.nix {
+      inherit (inputs) fenix;
+      targets = final.rustTargets;
+    } components;
 in
 {
   config.flake.overlays.rust = final: prev: {
+    rustTargets = [ ];
     rustToolchain = toolchain final [
       "cargo"
       "rustc"

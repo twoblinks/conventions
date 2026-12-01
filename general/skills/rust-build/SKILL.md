@@ -26,6 +26,21 @@ function of the host's `pkgs`, a project flake with sources of its own):
 Never override `pkgs.rustc`, `pkgs.cargo` or `pkgs.rustPlatform`: every
 Rust package of nixpkgs would be rebuilt instead of taken from the cache.
 
+Other compile targets (wasm): `conventions.rust.targets = [
+"wasm32-unknown-unknown" ]` adds their standard library to the dev
+shell's toolchain (`conventions.rust.targetToolchain`, also for builds
+for those targets); the host's builds keep `conventions.rust.toolchain`,
+so that adding a target rebuilds no crate. With the overlay alone, an
+overlay of your own applied after it sets `rustTargets` (that changes
+`rustToolchain`, so every crate built with it rebuilds). A crate2nix
+workspace builds for such a target with a cross package set whose
+platform names the rustc target (`crossSystem.rust.rustcTarget`).
+buildRustCrate gives build scripts fewer `CARGO_CFG_*` variables than
+cargo (no atomics, no target features; export them in `preConfigure`
+from `rustc --print cfg --target <target>`), and tells them the target is
+`unix` (`CARGO_CFG_TARGET_FAMILY`, `CARGO_CFG_UNIX`) after
+`preConfigure`, where it cannot be corrected.
+
 ## Linker
 
 Since Rust 1.90, rustc links `x86_64-unknown-linux-gnu` with its bundled

@@ -1,6 +1,8 @@
 # fenix's latest stable toolchain with `components`, for the dev shell
 # (flakeModules.rust) and overlays.rust: `pkgs.callPackage ./rust-toolchain.nix
-# { inherit fenix; } components`.
+# { inherit fenix; } components`. `targets` adds the standard library of
+# other compile targets (`[ "wasm32-unknown-unknown" ]`); rustc links them
+# with its own rust-lld where the target uses it, as wasm does.
 #
 # On Linux, rustc's bundled linker `gcc-ld/ld.lld` goes through nixpkgs' ld
 # wrapper, as in oxalica/rust-overlay. Since Rust 1.90 rustc links
@@ -15,6 +17,7 @@
   runCommand,
   pkgs,
   fenix,
+  targets ? [ ],
 }:
 components:
 let
@@ -23,6 +26,7 @@ let
     inherit (stdenv.hostPlatform) system;
   };
   toolchain = fenixPkgs.stable;
+  targetStd = map (target: fenixPkgs.targets.${target}.stable.rust-std) targets;
   inherit (toolchain) rustc-unwrapped;
   wrapper = "${path}/pkgs/build-support";
   inherit (stdenv.cc) bintools;
@@ -67,6 +71,8 @@ if stdenv.hostPlatform.isLinux then
   # fenix's withComponents is `combine` of the same components; lndir keeps
   # the first file of a path, so the wrapper replaces fenix's `ld.lld`.
   # combine copies `bin/rustc`, so the sysroot is this toolchain's.
-  fenixPkgs.combine ([ lldWrapper ] ++ lib.attrVals components toolchain)
-else
+  fenixPkgs.combine ([ lldWrapper ] ++ lib.attrVals components toolchain ++ targetStd)
+else if targets == [ ] then
   toolchain.withComponents components
+else
+  fenixPkgs.combine (lib.attrVals components toolchain ++ targetStd)
