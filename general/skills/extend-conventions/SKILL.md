@@ -15,9 +15,8 @@ projects that use it (otherwise clone it); changes go through its PR.
      guidance is about (how a README is kept goes into that README). Not the
      conventions; through the project's own PR.
    - Useful to anyone → `general/`.
-   - Only for twoblinks, and useful without access to its private
-     repositories → `twoblinks/`. Internal → the private repository's own
-     layer.
+   - Only for one organization → that organization's own layer, in its
+     private repository.
    - Always relevant, short → a rule (`<layer>/rules/<topic>.md`). Add
      `paths:` frontmatter if it only matters for certain files.
    - A procedure or longer reference used now and then → a skill

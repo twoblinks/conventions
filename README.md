@@ -8,8 +8,6 @@ Cursor, Copilot, ...).
 ```
 general/rules/         rules anyone can use; optional paths: scoping
 general/skills/<name>/ Agent Skills anyone can use
-twoblinks/rules/       rules for people who work with twoblinks (an account
-                       there, no access to its private repositories)
 Cargo.toml, tools/     the `conventions` tool (Rust workspace)
 tools/tofu-sops/       `tofu-sops`: OpenTofu with an encrypted state, passphrase in sops (Python)
 nix/gitjj/             `gitjj`: git and jj behind one interface, for tofu-sops and flake-update (Python)
@@ -25,7 +23,7 @@ From the project root:
 
 ```sh
 nix run 'git+https://github.com/twoblinks/conventions?dir=nix#conventions' \
-  -- init general   # or: general twoblinks
+  -- init general
 ```
 
 Commit the changed `AGENTS.md` and `.claude/settings.json`. In a
@@ -44,11 +42,9 @@ Write everything so that a friend could read it.
    names, IPs. Describe the kind of resource, name where it is managed.
 2. **No personal data** about anyone.
 3. **No unrealized ideas.** At most a neutral one-line pointer.
-4. **twoblinks specifics go in `twoblinks/`**, and only what helps people
-   with a twoblinks account but without access to its private repositories.
-   Internal ones stay in the private repository's own layer. `general/`
-   must make sense without knowing twoblinks and without access to private
-   repos.
+4. **Only what anyone can use.** `general/` must make sense without
+   knowing twoblinks and without access to private repos. twoblinks
+   specifics stay in the private repository's own layer.
 5. **Pointers to private material** sit next to the rule they support, say
    that access is needed, and contain no content from the target.
 6. **Implemented vs. planned.** Describe what exists. Mark plans as plans.

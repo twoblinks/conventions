@@ -6,12 +6,11 @@ tool, see [docs/including.md](docs/including.md).
 
 ## Layout
 
-Two axes: audience (layer) and kind.
+One layer, `general/`, in two kinds.
 
 |  | `rules/` | `skills/` |
 |---|---|---|
 | `general/` | always relevant, for anyone | procedures and references, for anyone |
-| `twoblinks/` | always relevant, for people working with twoblinks | procedures and references, for them |
 
 twoblinks' internal layer is not here: it lives in the private monorepo
 this repository is published from.

@@ -67,7 +67,7 @@ struct Source {
     /// that has it, and the first holds the tool's flake (`init`).
     #[arg(long = "source", value_name = "DIR")]
     dir: Vec<PathBuf>,
-    /// Layers to use, e.g. `general twoblinks`.
+    /// Layers to use, e.g. `general team` for `general` and a layer of your own.
     #[arg(default_value = "general")]
     layers: Vec<String>,
 }

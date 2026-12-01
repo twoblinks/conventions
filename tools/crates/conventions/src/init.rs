@@ -356,7 +356,7 @@ mod tests {
         run(
             tmp.path(),
             Origin::Dirs(&[PathBuf::from("conventions/")]),
-            &layers(&["general", "twoblinks"]),
+            &layers(&["general", "team"]),
             &[],
         )
         .unwrap();
@@ -369,11 +369,11 @@ mod tests {
             "cd \"$CLAUDE_PROJECT_DIR\" && nix --extra-experimental-features \
              'nix-command flakes' run \
              \"git+file:$(git rev-parse --show-toplevel)?dir=conventions/nix#conventions\" \
-             -- sync --agent claude --source conventions general twoblinks # conventions:sync"
+             -- sync --agent claude --source conventions general team # conventions:sync"
         );
         let agents = fs::read_to_string(tmp.path().join("AGENTS.md")).unwrap();
         assert!(agents.contains("follows the shared conventions in `conventions/` of this"));
-        assert!(agents.contains("-- sync --source conventions general twoblinks\n"));
+        assert!(agents.contains("-- sync --source conventions general team\n"));
     }
 
     #[test]
