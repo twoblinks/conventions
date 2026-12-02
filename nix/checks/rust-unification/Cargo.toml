@@ -1,0 +1,18 @@
+# Fixture of the check `rust-crate2nix` (modules/rust-overlay.nix) for
+# crate2nixWorkspace's `feature-unification`. `r` has an optional
+# dependency `x` and a feature `x` of its own, which also enables `extra`.
+# Member `one` enables the dependency alone (`plain`), member `two` the
+# weak `x?/std` (`weak`). Cargo unifies them to `r` with `plain`, `other`
+# and `weak`, and `x` with `std`. crate2nix's "workspace" also gives `r`
+# `extra`: it takes the enabled dependency's name for the feature `x`
+# when it resolves `r` again from `two`. Cargo.nix is generated:
+# `crate2nix generate` here.
+[workspace]
+members = ["crates/one", "crates/two"]
+exclude = ["r", "x"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false

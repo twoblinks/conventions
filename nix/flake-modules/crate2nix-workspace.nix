@@ -26,9 +26,10 @@
 # sets them through crate2nix's `buildRustCrateForPkgsFunc`, and takes the
 # graph with the dev-dependencies from `internal.builtRustCratesWithFeatures`
 # (crate2nix's private API, as `cargoNixCurrent` does with
-# `internal.crates` and `unifiedFeatures` with `internal.mergePackageFeatures`
-# and `internal.workspaceMergedFeatures`; check them after a crate2nix
-# upgrade).
+# `internal.crates` and `featureDifferences` with its `workspaceMemberIds`,
+# `makeDefaultTarget`, `mergePackageFeatures`, `filterEnabledDependencies`,
+# `expandFeatures` and `workspaceMergedFeatures`; check them after a
+# crate2nix upgrade).
 #
 # `repository` remaps the source paths of every crate of the three graphs
 # (`file!()`, so panic locations, tracing's call sites and debug info).
@@ -447,32 +448,83 @@ let
         only in Cargo.nix: ${toString extra}'';
     pkgs.runCommand "cargo-nix" { } "touch $out";
 
-  # With "workspace", the shared feature sets are what the members resolve
-  # on their own, together: the packages' the union of each member's
-  # package features, the tests' that of each member's test features and
-  # every member's package features. crate2nix can resolve more (an
-  # optional dependency's name taken for a feature of the same name when a
-  # crate is resolved again from another member, e.g. reqwest's `rustls`,
-  # which brings aws-lc-rs), which cargo would not.
-  unifiedFeatures =
+  # With "workspace", the shared feature sets must be what the members
+  # resolve on their own, unified as cargo does: the union of the members'
+  # package sets (for the tests, of their test and package sets), closed
+  # under weak dependency features: `d?/f` of a crate whose optional
+  # dependency `d` some member enables gives `d` the feature `f`, also
+  # where no member has both. Anything beyond is crate2nix's own: it takes
+  # the name of an enabled optional dependency for a feature of the same
+  # name when it resolves a crate again (reqwest's `rustls`, which brings
+  # aws-lc-rs). Compared as buildRustCrate passes features to rustc
+  # (nixpkgs' build-rust-crate drops them): without crate2nix's `dep:x`
+  # and `x/y` entries, which only steer the resolution.
+  featureDifferences =
     let
       inherit (cargoNix) internal;
       memberIds = internal.workspaceMemberIds;
+      targetFor =
+        runTests:
+        internal.makeDefaultTarget pkgs.stdenv.hostPlatform
+        // {
+          test = runTests;
+        };
       resolve =
         runTests: packageId:
         internal.mergePackageFeatures {
           inherit packageId runTests;
           features = [ "default" ];
-          target = internal.makeDefaultTarget pkgs.stdenv.hostPlatform // {
-            test = runTests;
-          };
+          target = targetFor runTests;
         };
       unionOf = sets: lib.zipAttrsWith (_: vs: lib.unique (lib.concatLists vs)) sets;
+      # Adds to each crate what the weak `d?/f` entries of the crates that
+      # depend on it enable (with its own feature map applied), until
+      # nothing changes.
+      closeWeak =
+        runTests: sets:
+        let
+          weakOf =
+            id:
+            let
+              config = internal.crates.${id};
+              features = sets.${id};
+              dependencies = internal.filterEnabledDependencies {
+                dependencies =
+                  (config.dependencies or [ ])
+                  ++ (config.buildDependencies or [ ])
+                  ++ lib.optionals (runTests && lib.elem id memberIds) (config.devDependencies or [ ]);
+                inherit features;
+                target = targetFor runTests;
+              };
+              forDependency =
+                dependency:
+                let
+                  name = dependency.rename or dependency.name;
+                  weak = lib.concatMap (
+                    feature:
+                    let
+                      m = builtins.match "${lib.escapeRegex name}[?]/(.*)" feature;
+                    in
+                    lib.optional (m != null) (lib.head m)
+                  ) features;
+                in
+                lib.optional (weak != [ ]) {
+                  id = dependency.packageId;
+                  features = internal.expandFeatures (internal.crates.${dependency.packageId}.features or { }) weak;
+                };
+            in
+            lib.concatMap forDependency dependencies;
+          next = lib.foldl' (
+            acc: c: acc // { ${c.id} = lib.unique ((acc.${c.id} or [ ]) ++ c.features); }
+          ) sets (lib.concatMap weakOf (lib.attrNames sets));
+        in
+        if next == sets then sets else closeWeak runTests next;
       builds = map (resolve false) memberIds;
       expected = {
-        build = unionOf builds;
-        test = unionOf (builds ++ map (resolve true) memberIds);
+        build = closeWeak false (unionOf builds);
+        test = closeWeak true (unionOf (builds ++ map (resolve true) memberIds));
       };
+      rustcFeatures = builtins.filter (f: !(lib.hasInfix "/" f || lib.hasPrefix "dep:" f));
       differences =
         kind:
         let
@@ -482,21 +534,28 @@ let
           diff =
             id:
             let
-              extra = lib.subtractLists (want.${id} or [ ]) (have.${id} or [ ]);
-              missing = lib.subtractLists (have.${id} or [ ]) (want.${id} or [ ]);
+              haveFeatures = rustcFeatures (have.${id} or [ ]);
+              wantFeatures = rustcFeatures (want.${id} or [ ]);
+              extra = lib.subtractLists wantFeatures haveFeatures;
+              missing = lib.subtractLists haveFeatures wantFeatures;
             in
             lib.optional (extra != [ ] || missing != [ ])
-              "  ${kind} ${id}: ${lib.optionalString (extra != [ ]) "+${lib.concatStringsSep "," extra}"}${
-                  lib.optionalString (missing != [ ]) " -${lib.concatStringsSep "," missing}"
-                }";
+              "${kind} ${id}: ${
+                lib.concatStringsSep " " (
+                  lib.optional (extra != [ ]) "+${lib.concatStringsSep "," extra}"
+                  ++ lib.optional (missing != [ ]) "-${lib.concatStringsSep "," missing}"
+                )
+              }";
         in
         lib.concatMap diff ids;
-      found = lib.optionals (unification == "workspace") (differences "build" ++ differences "test");
     in
-    assert lib.assertMsg (found == [ ]) ''
+    lib.optionals (unification == "workspace") (differences "build" ++ differences "test");
+  unifiedFeatures =
+    assert lib.assertMsg (featureDifferences == [ ]) ''
       crate2nixWorkspace: with featureUnification = "workspace", crate2nix resolves features in
-      ${toString root} that no member resolves on its own (+), or loses some (-):
-      ${lib.concatStringsSep "\n" found}
+      ${toString root} beyond what the members resolve on their own, unified as cargo does (+),
+      or fewer (-):
+        ${lib.concatStringsSep "\n  " featureDifferences}
       Pass featureUnification = "package" until crate2nix resolves them as cargo does.'';
     pkgs.runCommand "feature-unification" { } "touch $out";
 in
@@ -506,6 +565,7 @@ in
     test
     cargoNixCurrent
     unifiedFeatures
+    featureDifferences
     ;
   clippy = clippyMember;
 

@@ -302,6 +302,14 @@ in
         timeRustc = true;
       };
       untimed = rustPkgs.crate2nixWorkspace { root = ../checks/rust-workspace; };
+      # ../checks/rust-unification, where crate2nix's "workspace" gives `r`
+      # the feature `extra` that cargo does not (it takes the enabled
+      # dependency `x` for `r`'s feature `x`), and `x` the feature `std`
+      # through `r`'s weak `x?/std`, as cargo does.
+      unification = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-unification;
+        featureUnification = "workspace";
+      };
       # The features of each member resolved on its own: `hello` without
       # `greet`'s feature `shout`, which the member `shout` enables.
       perPackage = rustPkgs.crate2nixWorkspace {
@@ -606,7 +614,9 @@ in
 
       # crate2nixWorkspace: the checks have their names; the members share
       # `greet` with the features of both (featureUnification), which are
-      # the union of the members' own (`feature-unification`); the clippy
+      # the union of the members' own (`feature-unification`, which fails
+      # on rust-unification's extra feature and not on its weak one); the
+      # clippy
       # derivation compiles the member's binary and tests with clippy-driver
       # and the toolchain that has it, the workspace lints and the test
       # flags; the test run has its inputs and environment; `binary` is the
@@ -636,6 +646,15 @@ in
             && !lib.elem "shout" (greetOf perPackage.members.hello).crateFeatures
           )
           "crate2nixWorkspace: the members' features are not unified, or are with featureUnification = \"package\"";
+        assert lib.assertMsg
+          (
+            unification.featureDifferences == [
+              "build r: +extra"
+              "test r: +extra"
+            ]
+            && !(builtins.tryEval unification.unifiedFeatures.drvPath).success
+          )
+          "crate2nixWorkspace: feature-unification misses crate2nix's extra feature, or reports cargo's weak-feature unification";
         assert lib.assertMsg (
           helloClippy.name == "rust_hello-0.1.0-clippy"
           && has ''RUSTC_DRIVER="clippy-driver"'' helloClippy

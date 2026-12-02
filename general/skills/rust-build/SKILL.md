@@ -299,13 +299,24 @@ different features builds twice, and so does every crate above it.
   `rustls-no-provider` turns on its dependency `rustls`, and its feature
   `rustls` brings aws-lc-rs. This happens with `"package"` too, where a
   member reaches a crate twice; with `"workspace"` every member resolves
-  the crates again. The check `feature-unification` of
-  `crate2nixWorkspace`'s `checks` (`unifiedFeatures`) fails, naming the
-  features, when the shared sets are not the unions of the members' own;
-  such a workspace stays on `"package"`. It does not see what the bug
-  already adds to a member's own resolution. To compare with cargo itself:
-  `cargo tree --workspace -e no-dev -f '{p} {f}' --target <triple>` for
-  the packages' set, `-e normal,build,dev` for the tests'. Cargo.nix's
+  the crates again.
+- The check `feature-unification` of `crate2nixWorkspace`'s `checks`
+  (`unifiedFeatures`; the list in `featureDifferences`) fails, naming the
+  features per crate, when the shared sets differ from the members' own
+  sets unified as cargo does: their union, plus what weak dependency
+  features (`d?/f`) add where one member enables `d` and another the
+  feature (cargo's unification, not a bug). It compares what reaches
+  rustc: crate2nix's `dep:x` and `x/y` entries are left out. A workspace
+  it fails on stays on `"package"`. It does not see what the bug already
+  adds to a member's own resolution.
+- To compare with cargo itself: `cargo tree --workspace -e no-dev -f
+  '{p} {f}' --target <triple> --prefix none` for the packages' set,
+  `-e normal,build,dev` for the tests'. Cargo's resolver 2 and 3 keep the
+  features of build dependencies and proc macros apart, so cargo tree can
+  list a crate twice where crate2nix has one merged set: merge per
+  package before comparing. crate2nix's lists also hold `default` (for
+  every crate), `dep:x`, `x/y` and the bare names of enabled optional
+  dependencies, which cargo tree does not print. Cargo.nix's
   `resolvedDefaultFeatures` is cargo's resolution with the
   dev-dependencies and all platforms, so only an upper bound.
 - `featureUnification`: `"package"` resolves each member on its own, like
