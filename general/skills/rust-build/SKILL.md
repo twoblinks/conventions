@@ -288,6 +288,17 @@ every crate above it.
   program installs one explicitly with `install_default`), a switch
   between `openssl` and `rustls`, an allocator, a log level fixed at
   compile time. `cargo build` at the workspace root shows the same.
+- crate2nix can enable more than cargo: it records an optional
+  dependency that a feature turns on (`dep:rustls`) under the
+  dependency's name and, when it resolves the crate again from another
+  member, expands that name as a feature of the same name. reqwest's
+  `rustls-no-provider` turns on its dependency `rustls`, and its feature
+  `rustls` brings aws-lc-rs. Compare a workspace's resolution with
+  cargo's before switching: Cargo.nix keeps cargo's features of the whole
+  workspace in each crate's `resolvedDefaultFeatures` (crate2nix also
+  lists dependency names, `dep:` and `<dep>/<feature>` entries, which it
+  leaves out); a feature beyond those is the bug. Such a workspace stays
+  on `"package"`.
 - `featureUnification = "package"` (option
   `conventions.rust.workspace.featureUnification` of `flakeModules.rust`)
   resolves each member on its own, like `cargo build -p <m>`.
