@@ -165,6 +165,12 @@ Per crate, through the arguments of `Cargo.nix`
   `"workspace"` for all members together (`cargo build` at the workspace
   root). The released crate2nix 0.15.0 (nixpkgs' crate2nix) writes a
   Cargo.nix without it; crate2nix's master has it.
+- `resolverVersion`: cargo's feature resolver, which `crate2nix
+  generate` reads from the workspace's Cargo.toml (`resolver`, else the
+  root package's edition) as the default. With "2" or later, build
+  dependencies, proc macros and their dependencies get features of their
+  own, as with cargo; a crate used in both roles with different features
+  builds twice. A virtual workspace without `resolver` gets "1".
 - `crate-config.nix` next to `Cargo.nix`, if present, is passed as
   `crateConfig`.
 
@@ -292,29 +298,23 @@ different features builds twice, and so does every crate above it.
   program installs one explicitly with `install_default`), a switch
   between `openssl` and `rustls`, an allocator, a log level fixed at
   compile time. `cargo build` at the workspace root shows the same.
-- crate2nix can enable more than cargo: it records an optional
-  dependency that a feature turns on (`dep:rustls`) under the
-  dependency's name and, when it resolves the crate again with more
-  features, expands that name as a feature of the same name. reqwest's
-  `rustls-no-provider` turns on its dependency `rustls`, and its feature
-  `rustls` brings aws-lc-rs. This happens with `"package"` too, where a
-  member reaches a crate twice; with `"workspace"` every member resolves
-  the crates again.
 - The check `feature-unification` of `crate2nixWorkspace`'s `checks`
   (`unifiedFeatures`; the list in `featureDifferences`) fails, naming the
   features per crate, when the shared sets differ from the members' own
   sets unified as cargo does: their union, plus what weak dependency
   features (`d?/f`) add where one member enables `d` and another the
   feature (cargo's unification, not a bug). It compares what reaches
-  rustc: crate2nix's `dep:x` and `x/y` entries are left out. A workspace
-  it fails on stays on `"package"`. It does not see what the bug already
-  adds to a member's own resolution.
+  rustc: crate2nix's `dep:x` and `x/y` entries are left out. With
+  resolver "2" or later, the crates built for the build platform are
+  compared apart (`build host <id>`, `test host <id>`). A workspace it
+  fails on stays on `"package"`. It does not see a bug in a member's own
+  resolution.
 - To compare with cargo itself: `cargo tree --workspace -e no-dev -f
   '{p} {f}' --target <triple> --prefix none` for the packages' set,
-  `-e normal,build,dev` for the tests'. Cargo's resolver 2 and 3 keep the
-  features of build dependencies and proc macros apart, so cargo tree can
-  list a crate twice where crate2nix has one merged set: merge per
-  package before comparing. crate2nix's lists also hold `default` where
+  `-e normal,build,dev` for the tests'. With resolver 2 and 3, cargo tree
+  lists a crate twice where it is built for the target and the build
+  platform with different features, as crate2nix's `host` and `target`
+  sets do. crate2nix's lists also hold `default` where
   it was asked for, also for crates that define no such feature, `dep:x`,
   `x/y` and the bare names of enabled optional dependencies, which cargo
   tree does not print; cargo tree's `{f}` lists an optional dependency's

@@ -5,9 +5,9 @@
 # (`plain`), member `two` the weak `x?/std` and `xx?/std` (`weak`); `x`'s
 # `std` turns on its optional dependency `y`. Cargo unifies them to `r`
 # with `plain`, `other` and `weak`, `x` and `z` with `std`, and `y` with
-# `a` (its default). crate2nix's "workspace" also gives `r` `extra`: it
-# takes the enabled dependency's name for the feature `x` when it resolves
-# `r` again from `two`. Cargo.nix is generated: `crate2nix generate` here.
+# `a` (its default), and leaves out `r`'s own feature `x` (and `extra`):
+# `dep:x` enables the dependency without it. Cargo.nix is generated:
+# `crate2nix generate` here.
 [workspace]
 members = ["crates/one", "crates/two"]
 exclude = ["r", "x", "y", "z"]
