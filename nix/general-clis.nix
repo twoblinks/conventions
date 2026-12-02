@@ -3,11 +3,13 @@
 # configuration adds the host tools. Yazi without its previewers (ffmpeg,
 # ImageMagick, poppler, ...: about 350 MB) unless `yaziPreviewers`: it then
 # previews text only. `htop = null`: none, for a configured one of its own.
+# `jujutsu = null`: none, for one installed elsewhere, such as by the jj module.
 # btop shows NVIDIA GPUs on NixOS with the driver, and Apple Silicon GPUs.
 {
   pkgs,
   yaziPreviewers ? false,
   htop ? pkgs.htop,
+  jujutsu ? pkgs.jujutsu,
 }:
 with pkgs;
 [
@@ -15,7 +17,6 @@ with pkgs;
   fd
   jjui
   jq
-  jujutsu
   netcat-openbsd
   openssl # s_client, x509: inspect served certificates
   ripgrep
@@ -46,3 +47,4 @@ with pkgs;
   strace
 ]
 ++ lib.optional (htop != null) htop
+++ lib.optional (jujutsu != null) jujutsu
