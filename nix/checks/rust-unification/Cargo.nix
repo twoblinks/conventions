@@ -144,6 +144,13 @@ rec {
             features = [ "plain" ];
           }
         ];
+        buildDependencies = [
+          {
+            name = "y";
+            packageId = "y";
+            usesDefaultFeatures = false;
+          }
+        ];
 
       };
       "r" = rec {

@@ -6,3 +6,8 @@ publish.workspace = true
 
 [dependencies]
 r = { path = "../../r", features = ["plain"] }
+
+# Built for the build platform without `y`'s default `a`, which `x`'s
+# `std` gives the target's `y` (resolver 3): `y` builds twice.
+[build-dependencies]
+y = { path = "../../y", default-features = false }
