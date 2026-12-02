@@ -1,0 +1,16 @@
+[package]
+name = "r"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+x = { path = "../x", optional = true }
+xx = { package = "z", path = "../z", optional = true }
+
+[features]
+plain = ["dep:x", "dep:xx"]
+x = ["dep:x", "extra"]
+extra = []
+other = []
+weak = ["x?/std", "xx?/std"]

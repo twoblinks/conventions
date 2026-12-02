@@ -6,19 +6,30 @@
 # repository; a project flake with sources of its own calls it directly.
 # See the skill `rust-build`.
 #
-# Every dependency of a test or clippy graph is the derivation of the
-# package, so the dependencies compile once; the member itself, and a
-# member it depends on, compiles again with the test flags (and
-# clippy-driver for the one linted). A registry dependency differs only
-# where the dev-dependencies change its features, as with cargo.
+# `featureUnification = "workspace"` (the default where Cargo.nix takes
+# the argument) resolves the features of the dependencies for all members
+# together, as `cargo build` at the workspace root does: the members'
+# packages share one derivation of each dependency. The test and clippy
+# graphs share a second feature set, which adds the features that the
+# members' dev-dependencies enable; a dependency whose features, and whose
+# dependencies' features, they do not change is the package's derivation,
+# so it compiles once. The member itself, and a member it depends on,
+# compiles again with the test flags (and clippy-driver for the one
+# linted). With "package", each member's graph has the features that
+# member needs, as `cargo build -p <member>`. The check
+# `feature-unification` asserts that the shared sets are the members' own,
+# unified as cargo does.
 #
 # buildRustCrate reads `useClippy`, `clippy`, `rust` and `buildTests` from
 # the crate's own attributes, not from `crateOverrides` (nixpkgs'
 # build-rust-crate/default.nix, the defaults block), so the clippy variant
 # sets them through crate2nix's `buildRustCrateForPkgsFunc`, and takes the
 # graph with the dev-dependencies from `internal.builtRustCratesWithFeatures`
-# (crate2nix 0.15.0's private API, as `cargoNixCurrent` does with
-# `internal.crates`; check both after a crate2nix upgrade).
+# (crate2nix's private API, as `cargoNixCurrent` does with
+# `internal.crates` and `featureDifferences` with its `workspaceMemberIds`,
+# `makeDefaultTarget`, `mergePackageFeatures`, `filterEnabledDependencies`,
+# `expandFeatures` and `workspaceMergedFeatures`; check them after a
+# crate2nix upgrade).
 #
 # `repository` remaps the source paths of every crate of the three graphs
 # (`file!()`, so panic locations, tracing's call sites and debug info).
@@ -71,7 +82,21 @@
   # top of their source (or its `workspace_member`). Every crate's
   # derivation changes; null builds as without it.
   repository ? null,
+  # How crate2nix resolves the features of the dependencies (the
+  # `featureUnification` argument of Cargo.nix): "workspace", for all
+  # members together, so that their packages share one derivation of each
+  # dependency, and their tests and clippy a second one; "package", for
+  # each member on its own. null: "workspace" where Cargo.nix takes the
+  # argument, "package" for one that does not (written by the released
+  # crate2nix 0.15.0, nixpkgs' crate2nix). "workspace" fails evaluation
+  # for a Cargo.nix without it.
+  featureUnification ? null,
 }:
+assert lib.assertOneOf "crate2nixWorkspace: featureUnification" featureUnification [
+  null
+  "package"
+  "workspace"
+];
 assert lib.assertMsg (repository == null || builtins.isPath repository.root or null)
   "crate2nixWorkspace: repository.root must be a path (e.g. ./.), not ${
     lib.generators.toPretty { } (repository.root or null)
@@ -217,11 +242,28 @@ let
     else
       p.buildRustCrate;
 
-  cargoNix = import (root + "/Cargo.nix") (
+  cargoNixFunction = import (root + "/Cargo.nix");
+  # The released crate2nix 0.15.0 writes a Cargo.nix without it.
+  takesUnification = (builtins.functionArgs cargoNixFunction) ? featureUnification;
+  unification =
+    if featureUnification != null then
+      featureUnification
+    else if takesUnification then
+      "workspace"
+    else
+      "package";
+  unificationArgs =
+    assert lib.assertMsg (takesUnification || unification == "package") ''
+      crate2nixWorkspace: ${toString root}/Cargo.nix has no `featureUnification` argument
+      (the released crate2nix 0.15.0, nixpkgs', writes it so). Regenerate it with a crate2nix whose
+      Cargo.nix takes the argument, or pass featureUnification = "package".'';
+    lib.optionalAttrs takesUnification { featureUnification = unification; };
+  cargoNix = cargoNixFunction (
     {
       inherit pkgs;
       defaultCrateOverrides = buildOverrides;
     }
+    // unificationArgs
     // lib.optionalAttrs timeRustc { inherit buildRustCrateForPkgs; }
   );
   inherit (cargoNix) workspaceMembers;
@@ -405,12 +447,127 @@ let
         only in Cargo.lock: ${toString missing}
         only in Cargo.nix: ${toString extra}'';
     pkgs.runCommand "cargo-nix" { } "touch $out";
+
+  # With "workspace", the shared feature sets must be what the members
+  # resolve on their own, unified as cargo does: the union of the members'
+  # package sets (for the tests, of their test and package sets), with
+  # each crate's features propagated to its dependencies again. That adds
+  # what weak dependency features bring: `d?/f` of a crate whose optional
+  # dependency `d` some member enables gives `d` the feature `f` (and what
+  # `f` enables), also where no member has both. Anything beyond is
+  # crate2nix's own: it takes
+  # the name of an enabled optional dependency for a feature of the same
+  # name when it resolves a crate again (reqwest's `rustls`, which brings
+  # aws-lc-rs). Compared as buildRustCrate passes features to rustc
+  # (nixpkgs' build-rust-crate drops them): without crate2nix's `dep:x`
+  # and `x/y` entries, which only steer the resolution.
+  featureDifferences =
+    let
+      inherit (cargoNix) internal;
+      memberIds = internal.workspaceMemberIds;
+      targetFor =
+        runTests:
+        internal.makeDefaultTarget pkgs.stdenv.hostPlatform
+        // {
+          test = runTests;
+        };
+      resolve =
+        runTests: packageId:
+        internal.mergePackageFeatures {
+          inherit packageId runTests;
+          features = [ "default" ];
+          target = targetFor runTests;
+        };
+      unionOf = sets: lib.zipAttrsWith (_: vs: lib.unique (lib.concatLists vs)) sets;
+      # Propagates each crate's features to its enabled dependencies, as
+      # crate2nix's resolution does, until nothing changes: a dependency
+      # gets the features its dependents ask for (its default, those named
+      # in the dependency, `d/f` and, once `d` is enabled, weak `d?/f`),
+      # expanded with its feature map, and the optional dependencies these
+      # enable. Only the incoming features are expanded, never a crate's
+      # own list: that holds the names of enabled optional dependencies,
+      # which crate2nix's bug takes for features.
+      propagate =
+        runTests: sets:
+        let
+          incomingOf =
+            id:
+            let
+              config = internal.crates.${id};
+              features = sets.${id};
+              dependencies = internal.filterEnabledDependencies {
+                dependencies =
+                  (config.dependencies or [ ])
+                  ++ (config.buildDependencies or [ ])
+                  ++ lib.optionals (runTests && lib.elem id memberIds) (config.devDependencies or [ ]);
+                inherit features;
+                target = targetFor runTests;
+              };
+              forDependency =
+                dependency:
+                let
+                  target = internal.crates.${dependency.packageId};
+                in
+                {
+                  id = dependency.packageId;
+                  features = internal.enableFeatures (target.dependencies or [ ]) (
+                    internal.expandFeatures (target.features or { }) (internal.dependencyFeatures features dependency)
+                  );
+                };
+            in
+            map forDependency dependencies;
+          next = lib.foldl' (
+            acc: c: acc // { ${c.id} = lib.unique ((acc.${c.id} or [ ]) ++ c.features); }
+          ) sets (lib.concatMap incomingOf (lib.attrNames sets));
+        in
+        if next == sets then sets else propagate runTests next;
+      builds = map (resolve false) memberIds;
+      expected = {
+        build = propagate false (unionOf builds);
+        test = propagate true (unionOf (builds ++ map (resolve true) memberIds));
+      };
+      rustcFeatures = builtins.filter (f: !(lib.hasInfix "/" f || lib.hasPrefix "dep:" f));
+      differences =
+        kind:
+        let
+          have = internal.workspaceMergedFeatures.${kind};
+          want = expected.${kind};
+          ids = lib.unique (lib.attrNames have ++ lib.attrNames want);
+          diff =
+            id:
+            let
+              haveFeatures = rustcFeatures (have.${id} or [ ]);
+              wantFeatures = rustcFeatures (want.${id} or [ ]);
+              extra = lib.subtractLists wantFeatures haveFeatures;
+              missing = lib.subtractLists haveFeatures wantFeatures;
+            in
+            lib.optional (extra != [ ] || missing != [ ])
+              "${kind} ${id}: ${
+                lib.concatStringsSep " " (
+                  lib.optional (extra != [ ]) "+${lib.concatStringsSep "," extra}"
+                  ++ lib.optional (missing != [ ]) "-${lib.concatStringsSep "," missing}"
+                )
+              }";
+        in
+        lib.concatMap diff ids;
+    in
+    lib.optionals (unification == "workspace") (differences "build" ++ differences "test");
+  unifiedFeatures =
+    assert lib.assertMsg (featureDifferences == [ ]) ''
+      crate2nixWorkspace: with featureUnification = "workspace", crate2nix resolves features in
+      ${toString root} beyond what the members resolve on their own, unified as cargo does (+),
+      or fewer (-):
+        ${lib.concatStringsSep "\n  " featureDifferences}
+      Pass featureUnification = "package" until crate2nix resolves them as cargo does.'';
+    pkgs.runCommand "feature-unification" { } "touch $out";
 in
 {
   inherit
     members
     test
     cargoNixCurrent
+    unifiedFeatures
+    featureDifferences
     ;
   clippy = clippyMember;
 
@@ -439,7 +596,8 @@ in
 
   # Checks of every member: `crate-<m>` (the package), `crate-<m>-test`
   # (its tests, with `testInputs.<m>` on PATH; when `tests`),
-  # `crate-<m>-clippy` (when `clippy`), and `cargo-nix`.
+  # `crate-<m>-clippy` (when `clippy`), `cargo-nix` and
+  # `feature-unification`.
   checks =
     {
       testInputs ? { },
@@ -458,6 +616,7 @@ in
     ) workspaceMembers
     // {
       cargo-nix = cargoNixCurrent;
+      feature-unification = unifiedFeatures;
     };
 
   # rustfmt, cargo deny and, with `withClippy`, clippy with cargo on `src`

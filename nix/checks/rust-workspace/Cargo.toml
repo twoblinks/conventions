@@ -3,10 +3,12 @@
 # uses `greet` by path, a crate outside the workspace (as a sibling
 # project's crate in a monorepo), and `fetched` and `flat` the same way,
 # which `rust-crate2nix-repository` builds as dependencies from a registry.
+# The member `shout` enables `greet`'s feature `shout`, which `hello` then
+# gets too (the features of the members are unified).
 # Cargo.nix is generated: `crate2nix generate` here. The lints are a sample
 # of the rust-workspace template's.
 [workspace]
-members = ["crates/hello"]
+members = ["crates/hello", "crates/shout"]
 exclude = ["fetched", "flat", "greet"]
 resolver = "3"
 

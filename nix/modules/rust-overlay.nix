@@ -295,13 +295,28 @@ in
       selfContainedLld = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
 
       # crate2nixWorkspace on the fixture ../checks/rust-workspace: the
-      # member `hello` and its path dependency `greet`, a crate outside the
-      # workspace. With rustc timed; `untimed` for comparison.
+      # members `hello` and `shout` and their path dependency `greet`, a
+      # crate outside the workspace. With rustc timed; `untimed` for comparison.
       fixture = rustPkgs.crate2nixWorkspace {
         root = ../checks/rust-workspace;
         timeRustc = true;
       };
       untimed = rustPkgs.crate2nixWorkspace { root = ../checks/rust-workspace; };
+      # ../checks/rust-unification, where crate2nix's "workspace" gives `r`
+      # the feature `extra` that cargo does not (it takes the enabled
+      # dependency `x` for `r`'s feature `x`), and, as cargo does, `x` and
+      # `z` (`r`'s `xx`) the feature `std` through `r`'s weak `x?/std` and
+      # `xx?/std`, and `y`, which `x`'s `std` turns on, its default.
+      unification = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-unification;
+        featureUnification = "workspace";
+      };
+      # The features of each member resolved on its own: `hello` without
+      # `greet`'s feature `shout`, which the member `shout` enables.
+      perPackage = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-workspace;
+        featureUnification = "package";
+      };
       # With `repository`, rooted at conventions/nix: `fetched` and `flat`
       # built from a derivation, as dependencies from a registry are, and
       # `hello` with an override of its own, which the remap must survive.
@@ -598,10 +613,13 @@ in
           touch $out
         '';
 
-      # crate2nixWorkspace: the checks have their names; the clippy
-      # derivation compiles the member's binary and tests with clippy-driver
-      # and the toolchain that has it, the workspace lints and the test
-      # flags; the test run has its inputs and environment; `binary` is the
+      # crate2nixWorkspace: the checks have their names; the members share
+      # `greet` with the features of both (featureUnification), which
+      # `feature-unification` accepts as cargo's unification; it fails on
+      # rust-unification's extra feature and not on its weak ones; the
+      # clippy derivation compiles the member's binary and tests with
+      # clippy-driver and the toolchain that has it, the workspace lints
+      # and the test flags; the test run has its inputs and environment; `binary` is the
       # package's derivation with its program named; the dependency
       # outside the workspace is the package's derivation in every graph
       # (a member compiles again with the test flags; a registry dependency
@@ -613,12 +631,30 @@ in
           lib.attrNames (fixture.checks { }) == [
             "cargo-nix"
             "crate-hello"
-          ]
-          ++ [
             "crate-hello-clippy"
             "crate-hello-test"
+            "crate-shout"
+            "crate-shout-clippy"
+            "crate-shout-test"
+            "feature-unification"
           ]
         ) "crate2nixWorkspace: checks are named differently";
+        assert lib.assertMsg
+          (
+            lib.elem "shout" (greetOf fixture.members.hello).crateFeatures
+            && (greetOf fixture.members.hello).drvPath == (greetOf fixture.members.shout).drvPath
+            && !lib.elem "shout" (greetOf perPackage.members.hello).crateFeatures
+          )
+          "crate2nixWorkspace: the members' features are not unified, or are with featureUnification = \"package\"";
+        assert lib.assertMsg
+          (
+            unification.featureDifferences == [
+              "build r: +extra"
+              "test r: +extra"
+            ]
+            && !(builtins.tryEval unification.unifiedFeatures.drvPath).success
+          )
+          "crate2nixWorkspace: feature-unification misses crate2nix's extra feature, or reports cargo's weak-feature unification";
         assert lib.assertMsg (
           helloClippy.name == "rust_hello-0.1.0-clippy"
           && has ''RUSTC_DRIVER="clippy-driver"'' helloClippy
@@ -660,6 +696,7 @@ in
         pkgs.linkFarm "rust-crate2nix" (
           {
             cargo-nix = fixture.cargoNixCurrent;
+            feature-unification = fixture.unifiedFeatures;
             test = fixture.test "hello" { };
           }
           // {

@@ -22,3 +22,10 @@ dependencies = [
  "flat",
  "greet",
 ]
+
+[[package]]
+name = "shout"
+version = "0.1.0"
+dependencies = [
+ "greet",
+]

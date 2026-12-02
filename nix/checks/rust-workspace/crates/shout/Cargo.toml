@@ -1,0 +1,11 @@
+[package]
+name = "shout"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+greet = { path = "../../greet", features = ["shout"] }
+
+[lints]
+workspace = true

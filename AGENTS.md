@@ -85,7 +85,10 @@ Run everything in the dev shell: `direnv allow`, or prefix commands with
 
 - Rust: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test`, `cargo deny check`.
-- After changing `Cargo.lock`: `crate2nix generate`.
+- After changing `Cargo.lock`: `crate2nix generate`, the dev shell's
+  (`nix/modules/dev.nix`), whose Cargo.nix takes `featureUnification`.
+  The workspace passes "workspace", so a Cargo.nix without the argument
+  (such as nixpkgs' crate2nix writes) fails evaluation.
 - Nix modules: `nix flake check path:./nix`.
 - Everything incl. the package and the Rust, Nix and shell checks of the
   flake modules (changes must be staged):

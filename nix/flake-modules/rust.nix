@@ -8,8 +8,11 @@
 # rust-toolchain.toml, `rust-toolchain`. With a committed Cargo.nix
 # (crate2nix), every workspace member is a package and gets the checks of
 # pkgs.crate2nixWorkspace: `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy`
-# and `cargo-nix`. With `workspace.repository`, their `file!()` paths are
-# relative to the repository (crate2nixWorkspace's `repository`).
+# `cargo-nix` and `feature-unification`, with the features of the
+# dependencies resolved for all members together where Cargo.nix allows
+# it (`workspace.featureUnification`). With
+# `workspace.repository`, their `file!()` paths are relative to the
+# repository (crate2nixWorkspace's `repository`).
 {
   core,
   module,
@@ -145,6 +148,16 @@ in
             example = lib.literalExpression ''{ root = ../..; url = "https://github.com/<owner>/<repo>"; }'';
             description = "The repository of the crate2nix builds: local crates' `file!()` relative to its root, `TWOBLINKS_REPOSITORY_URL` and `TWOBLINKS_CRATE_PATH` in their builds (pkgs.crate2nixWorkspace's `repository`, skill `rust-build`).";
           };
+          featureUnification = lib.mkOption {
+            type = lib.types.nullOr (
+              lib.types.enum [
+                "package"
+                "workspace"
+              ]
+            );
+            default = null;
+            description = "How the crate2nix builds resolve the features of the dependencies: \"workspace\" for all members together (as `cargo build` at the workspace root), so that the packages share one derivation of each dependency and the tests and clippy a second one; \"package\" for each member on its own; null for \"workspace\" where Cargo.nix takes the argument and \"package\" otherwise (pkgs.crate2nixWorkspace's `featureUnification`, skill `rust-build`).";
+          };
           timeRustc = lib.mkEnableOption "an `@tb-rustc` line in the build log for every rustc call of the crate2nix packages, tests and clippy (pkgs.crate2nixWorkspace's `timeRustc`; skill `rust-build`)";
           cargoTest =
             lib.mkEnableOption "the `rust-test` check, `cargo test` of the whole workspace: the only check that runs doc tests"
@@ -209,6 +222,7 @@ in
           testCrateOverrides
           timeRustc
           repository
+          featureUnification
           ;
       };
       crate2nixClippy = ws.crate2nix && ws.crate2nixClippy;
