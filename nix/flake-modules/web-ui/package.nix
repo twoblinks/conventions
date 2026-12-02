@@ -10,8 +10,13 @@
 # - `lint`: `npm run lint` (e.g. ESLint and `prettier --check`).
 # - `licenses`: every package in package-lock.json, dev dependencies too,
 #   has an allowed license (./licenses.py: permissive and weak copyleft).
+#   Not local directory packages (`file:`), taken as the repository's own
+#   code.
 #
-# The npm packages come from package-lock.json (importNpmLock: no hash).
+# The npm packages come from package-lock.json (importNpmLock: no hash). A
+# `file:` dependency on a directory of the repository is copied into the
+# store as a whole: an evaluation that may only read some of the
+# repository must be allowed to read that directory.
 {
   lib,
   buildNpmPackage,

@@ -1,6 +1,9 @@
 {
   "packages": {
     "": { "name": "fixture" },
+    "../lib": { "name": "lib", "version": "0.0.0" },
+    "../lib/node_modules/e": { "version": "1.0.0", "license": "ISC" },
+    "node_modules/lib": { "resolved": "../lib", "link": true },
     "node_modules/a": { "version": "1.0.0", "license": "MIT" },
     "node_modules/b/node_modules/c": { "version": "2.0.0", "license": "(MIT OR GPL-3.0-only)" },
     "node_modules/d": {

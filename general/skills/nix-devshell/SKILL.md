@@ -143,6 +143,9 @@ The UI's package.json must have the scripts `build` (writes `dist/`),
 (`npm run lint`) and `web-ui-licenses` (every package in
 package-lock.json permissive or weak copyleft, rule `dependencies`). The
 npm packages come from package-lock.json (`importNpmLock`, no hash).
+Local directory packages (`file:`) are not license-checked, as the
+repository's own code; the evaluation must be allowed to read their
+directory.
 `files` (optional) keeps unrelated files from rebuilding the UI;
 `pname` names the derivations. A flake without flake-parts uses the same
 builder from `overlays.web-ui`: `pkgs.buildWebUi { pname; src; files;

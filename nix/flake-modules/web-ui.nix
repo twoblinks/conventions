@@ -170,7 +170,7 @@ in
               [ "$(cat "$fixture/index.html")" = '<p>fixture</p>' ]
               python3 ${./web-ui/licenses.py} ${licenses}/allowed.json
               python3 ${./web-ui/licenses.py} --exceptions ${licenses}/exceptions.json ${licenses}/unnamed.json
-              for lock in unnamed gpl; do
+              for lock in unnamed gpl local-gpl; do
                 if python3 ${./web-ui/licenses.py} ${licenses}/$lock.json; then
                   echo "licenses.py allows $lock.json" >&2
                   exit 1
