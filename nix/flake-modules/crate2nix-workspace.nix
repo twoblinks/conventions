@@ -511,21 +511,33 @@ let
                   target = dependencyTarget;
                   featureMap = config.features or { };
                 };
-              normal = map (dependency: {
-                inherit dependency;
-                kind =
-                  if forHost || (split && internal.crates.${dependency.packageId}.procMacro or false) then
-                    "host"
-                  else
-                    "target";
-              }) (enabled (if forHost then hostTarget else targetFor runTests) (
-                (config.dependencies or [ ])
-                ++ lib.optionals (runTests && !forHost && lib.elem id memberIds) (config.devDependencies or [ ])
-              ));
-              build = map (dependency: {
-                inherit dependency;
-                kind = if forHost || split then "host" else "target";
-              }) (enabled (if forHost || split then hostTarget else targetFor runTests) (config.buildDependencies or [ ]));
+              normal =
+                map
+                  (dependency: {
+                    inherit dependency;
+                    kind =
+                      if forHost || (split && internal.crates.${dependency.packageId}.procMacro or false) then
+                        "host"
+                      else
+                        "target";
+                  })
+                  (
+                    enabled (if forHost then hostTarget else targetFor runTests) (
+                      (config.dependencies or [ ])
+                      ++ lib.optionals (runTests && !forHost && lib.elem id memberIds) (config.devDependencies or [ ])
+                    )
+                  );
+              build =
+                map
+                  (dependency: {
+                    inherit dependency;
+                    kind = if forHost || split then "host" else "target";
+                  })
+                  (
+                    enabled (if forHost || split then hostTarget else targetFor runTests) (
+                      config.buildDependencies or [ ]
+                    )
+                  );
               forDependency =
                 { dependency, kind }:
                 let
@@ -584,10 +596,11 @@ let
         lib.concatMap diff ids;
     in
     lib.optionals (unification == "workspace") (
-      lib.concatMap (graph: differences graph "target" ++ lib.optionals split (differences graph "host")) [
-        "build"
-        "test"
-      ]
+      lib.concatMap (graph: differences graph "target" ++ lib.optionals split (differences graph "host"))
+        [
+          "build"
+          "test"
+        ]
     );
   unifiedFeatures =
     assert lib.assertMsg (featureDifferences == [ ]) ''
