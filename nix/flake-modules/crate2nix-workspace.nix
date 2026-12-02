@@ -17,8 +17,8 @@
 # compiles again with the test flags (and clippy-driver for the one
 # linted). With "package", each member's graph has the features that
 # member needs, as `cargo build -p <member>`. The check
-# `feature-unification` asserts that the shared sets are the unions of
-# the members' own.
+# `feature-unification` asserts that the shared sets are the members' own,
+# unified as cargo does.
 #
 # buildRustCrate reads `useClippy`, `clippy`, `rust` and `buildTests` from
 # the crate's own attributes, not from `crateOverrides` (nixpkgs'
@@ -450,10 +450,12 @@ let
 
   # With "workspace", the shared feature sets must be what the members
   # resolve on their own, unified as cargo does: the union of the members'
-  # package sets (for the tests, of their test and package sets), closed
-  # under weak dependency features: `d?/f` of a crate whose optional
-  # dependency `d` some member enables gives `d` the feature `f`, also
-  # where no member has both. Anything beyond is crate2nix's own: it takes
+  # package sets (for the tests, of their test and package sets), with
+  # each crate's features propagated to its dependencies again. That adds
+  # what weak dependency features bring: `d?/f` of a crate whose optional
+  # dependency `d` some member enables gives `d` the feature `f` (and what
+  # `f` enables), also where no member has both. Anything beyond is
+  # crate2nix's own: it takes
   # the name of an enabled optional dependency for a feature of the same
   # name when it resolves a crate again (reqwest's `rustls`, which brings
   # aws-lc-rs). Compared as buildRustCrate passes features to rustc
@@ -477,13 +479,18 @@ let
           target = targetFor runTests;
         };
       unionOf = sets: lib.zipAttrsWith (_: vs: lib.unique (lib.concatLists vs)) sets;
-      # Adds to each crate what the weak `d?/f` entries of the crates that
-      # depend on it enable (with its own feature map applied), until
-      # nothing changes.
-      closeWeak =
+      # Propagates each crate's features to its enabled dependencies, as
+      # crate2nix's resolution does, until nothing changes: a dependency
+      # gets the features its dependents ask for (its default, those named
+      # in the dependency, `d/f` and, once `d` is enabled, weak `d?/f`),
+      # expanded with its feature map, and the optional dependencies these
+      # enable. Only the incoming features are expanded, never a crate's
+      # own list: that holds the names of enabled optional dependencies,
+      # which crate2nix's bug takes for features.
+      propagate =
         runTests: sets:
         let
-          weakOf =
+          incomingOf =
             id:
             let
               config = internal.crates.${id};
@@ -499,30 +506,25 @@ let
               forDependency =
                 dependency:
                 let
-                  name = dependency.rename or dependency.name;
-                  weak = lib.concatMap (
-                    feature:
-                    let
-                      m = builtins.match "${lib.escapeRegex name}[?]/(.*)" feature;
-                    in
-                    lib.optional (m != null) (lib.head m)
-                  ) features;
+                  target = internal.crates.${dependency.packageId};
                 in
-                lib.optional (weak != [ ]) {
+                {
                   id = dependency.packageId;
-                  features = internal.expandFeatures (internal.crates.${dependency.packageId}.features or { }) weak;
+                  features = internal.enableFeatures (target.dependencies or [ ]) (
+                    internal.expandFeatures (target.features or { }) (internal.dependencyFeatures features dependency)
+                  );
                 };
             in
-            lib.concatMap forDependency dependencies;
+            map forDependency dependencies;
           next = lib.foldl' (
             acc: c: acc // { ${c.id} = lib.unique ((acc.${c.id} or [ ]) ++ c.features); }
-          ) sets (lib.concatMap weakOf (lib.attrNames sets));
+          ) sets (lib.concatMap incomingOf (lib.attrNames sets));
         in
-        if next == sets then sets else closeWeak runTests next;
+        if next == sets then sets else propagate runTests next;
       builds = map (resolve false) memberIds;
       expected = {
-        build = closeWeak false (unionOf builds);
-        test = closeWeak true (unionOf (builds ++ map (resolve true) memberIds));
+        build = propagate false (unionOf builds);
+        test = propagate true (unionOf (builds ++ map (resolve true) memberIds));
       };
       rustcFeatures = builtins.filter (f: !(lib.hasInfix "/" f || lib.hasPrefix "dep:" f));
       differences =

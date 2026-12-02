@@ -181,7 +181,7 @@ lints; lockFile; timeRustc; repository; featureUnification; }` reads `root/Cargo
 | `test <member> { inputs ? [ ]; env ? { }; }` | The member's unit and integration tests, run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. |
 | `clippy <member>` | The member's lib, bins and tests compiled with clippy-driver, the `[workspace.lints]` of `Cargo.toml` (`lints`) and `-D warnings`, at `-C opt-level=0` (lints run before code generation, and nothing runs the output). |
 | `cargoNixCurrent` | Fails when `Cargo.nix` does not list the packages of `Cargo.lock`, by name and version. |
-| `unifiedFeatures` | With `"workspace"`, fails when the shared feature sets are not the unions of the members' own ("Features" below). |
+| `unifiedFeatures` | With `"workspace"`, fails when the shared feature sets are not the members' own, unified as cargo does ("Features" below). |
 | `checks { testInputs ? { }; tests ? true; clippy ? true; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member, `cargo-nix` and `feature-unification`. |
 | `lint { src; sourceRoot ? null; withClippy ? false; }` | `checks/rust-lint.nix`: rustfmt, cargo deny and, with `withClippy`, clippy with cargo; `pkgs.rustLintToolchain`. It vendors git dependencies with the hashes of crate2nix's `crate-hashes.json`. |
 
@@ -314,9 +314,11 @@ different features builds twice, and so does every crate above it.
   `-e normal,build,dev` for the tests'. Cargo's resolver 2 and 3 keep the
   features of build dependencies and proc macros apart, so cargo tree can
   list a crate twice where crate2nix has one merged set: merge per
-  package before comparing. crate2nix's lists also hold `default` (for
-  every crate), `dep:x`, `x/y` and the bare names of enabled optional
-  dependencies, which cargo tree does not print. Cargo.nix's
+  package before comparing. crate2nix's lists also hold `default` where
+  it was asked for, also for crates that define no such feature, `dep:x`,
+  `x/y` and the bare names of enabled optional dependencies, which cargo
+  tree does not print; cargo tree's `{f}` lists an optional dependency's
+  implicit feature where the crate does not use `dep:`. Cargo.nix's
   `resolvedDefaultFeatures` is cargo's resolution with the
   dev-dependencies and all platforms, so only an upper bound.
 - `featureUnification`: `"package"` resolves each member on its own, like

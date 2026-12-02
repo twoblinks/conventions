@@ -1,15 +1,16 @@
 # Fixture of the check `rust-crate2nix` (modules/rust-overlay.nix) for
-# crate2nixWorkspace's `feature-unification`. `r` has an optional
-# dependency `x` and a feature `x` of its own, which also enables `extra`.
-# Member `one` enables the dependency alone (`plain`), member `two` the
-# weak `x?/std` (`weak`). Cargo unifies them to `r` with `plain`, `other`
-# and `weak`, and `x` with `std`. crate2nix's "workspace" also gives `r`
-# `extra`: it takes the enabled dependency's name for the feature `x`
-# when it resolves `r` again from `two`. Cargo.nix is generated:
-# `crate2nix generate` here.
+# crate2nixWorkspace's `feature-unification`. `r` has the optional
+# dependencies `x` and `xx` (the crate `z`) and a feature `x` of its own,
+# which also enables `extra`. Member `one` enables the dependencies alone
+# (`plain`), member `two` the weak `x?/std` and `xx?/std` (`weak`); `x`'s
+# `std` turns on its optional dependency `y`. Cargo unifies them to `r`
+# with `plain`, `other` and `weak`, `x` and `z` with `std`, and `y` with
+# `a` (its default). crate2nix's "workspace" also gives `r` `extra`: it
+# takes the enabled dependency's name for the feature `x` when it resolves
+# `r` again from `two`. Cargo.nix is generated: `crate2nix generate` here.
 [workspace]
 members = ["crates/one", "crates/two"]
-exclude = ["r", "x"]
+exclude = ["r", "x", "y", "z"]
 resolver = "3"
 
 [workspace.package]

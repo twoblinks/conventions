@@ -304,8 +304,9 @@ in
       untimed = rustPkgs.crate2nixWorkspace { root = ../checks/rust-workspace; };
       # ../checks/rust-unification, where crate2nix's "workspace" gives `r`
       # the feature `extra` that cargo does not (it takes the enabled
-      # dependency `x` for `r`'s feature `x`), and `x` the feature `std`
-      # through `r`'s weak `x?/std`, as cargo does.
+      # dependency `x` for `r`'s feature `x`), and, as cargo does, `x` and
+      # `z` (`r`'s `xx`) the feature `std` through `r`'s weak `x?/std` and
+      # `xx?/std`, and `y`, which `x`'s `std` turns on, its default.
       unification = rustPkgs.crate2nixWorkspace {
         root = ../checks/rust-unification;
         featureUnification = "workspace";
@@ -613,13 +614,12 @@ in
         '';
 
       # crate2nixWorkspace: the checks have their names; the members share
-      # `greet` with the features of both (featureUnification), which are
-      # the union of the members' own (`feature-unification`, which fails
-      # on rust-unification's extra feature and not on its weak one); the
-      # clippy
-      # derivation compiles the member's binary and tests with clippy-driver
-      # and the toolchain that has it, the workspace lints and the test
-      # flags; the test run has its inputs and environment; `binary` is the
+      # `greet` with the features of both (featureUnification), which
+      # `feature-unification` accepts as cargo's unification; it fails on
+      # rust-unification's extra feature and not on its weak ones; the
+      # clippy derivation compiles the member's binary and tests with
+      # clippy-driver and the toolchain that has it, the workspace lints
+      # and the test flags; the test run has its inputs and environment; `binary` is the
       # package's derivation with its program named; the dependency
       # outside the workspace is the package's derivation in every graph
       # (a member compiles again with the test flags; a registry dependency

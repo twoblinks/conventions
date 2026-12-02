@@ -123,10 +123,16 @@ rec {
             packageId = "x";
             optional = true;
           }
+          {
+            name = "z";
+            packageId = "z";
+            rename = "xx";
+            optional = true;
+          }
         ];
         features = {
-          "plain" = [ "dep:x" ];
-          "weak" = [ "x?/std" ];
+          "plain" = [ "dep:x" "dep:xx" ];
+          "weak" = [ "x?/std" "xx?/std" ];
           "x" = [ "dep:x" "extra" ];
         };
         resolvedDefaultFeatures = [ "other" "plain" "weak" ];
@@ -150,6 +156,33 @@ rec {
         version = "0.1.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./x; };
+        dependencies = [
+          {
+            name = "y";
+            packageId = "y";
+            optional = true;
+          }
+        ];
+        features = {
+          "std" = [ "dep:y" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
+      };
+      "y" = rec {
+        crateName = "y";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./y; };
+        features = {
+          "default" = [ "a" ];
+        };
+        resolvedDefaultFeatures = [ "a" "default" ];
+      };
+      "z" = rec {
+        crateName = "z";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./z; };
         features = {
         };
         resolvedDefaultFeatures = [ "std" ];

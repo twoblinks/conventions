@@ -6,10 +6,11 @@ publish = false
 
 [dependencies]
 x = { path = "../x", optional = true }
+xx = { package = "z", path = "../z", optional = true }
 
 [features]
-plain = ["dep:x"]
+plain = ["dep:x", "dep:xx"]
 x = ["dep:x", "extra"]
 extra = []
 other = []
-weak = ["x?/std"]
+weak = ["x?/std", "xx?/std"]
