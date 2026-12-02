@@ -295,13 +295,19 @@ in
       selfContainedLld = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
 
       # crate2nixWorkspace on the fixture ../checks/rust-workspace: the
-      # member `hello` and its path dependency `greet`, a crate outside the
-      # workspace. With rustc timed; `untimed` for comparison.
+      # members `hello` and `shout` and their path dependency `greet`, a
+      # crate outside the workspace. With rustc timed; `untimed` for comparison.
       fixture = rustPkgs.crate2nixWorkspace {
         root = ../checks/rust-workspace;
         timeRustc = true;
       };
       untimed = rustPkgs.crate2nixWorkspace { root = ../checks/rust-workspace; };
+      # The features of each member resolved on its own: `hello` without
+      # `greet`'s feature `shout`, which the member `shout` enables.
+      perPackage = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-workspace;
+        featureUnification = "package";
+      };
       # With `repository`, rooted at conventions/nix: `fetched` and `flat`
       # built from a derivation, as dependencies from a registry are, and
       # `hello` with an override of its own, which the remap must survive.
@@ -598,7 +604,8 @@ in
           touch $out
         '';
 
-      # crate2nixWorkspace: the checks have their names; the clippy
+      # crate2nixWorkspace: the checks have their names; the members share
+      # `greet` with the features of both (featureUnification); the clippy
       # derivation compiles the member's binary and tests with clippy-driver
       # and the toolchain that has it, the workspace lints and the test
       # flags; the test run has its inputs and environment; `binary` is the
@@ -613,12 +620,20 @@ in
           lib.attrNames (fixture.checks { }) == [
             "cargo-nix"
             "crate-hello"
-          ]
-          ++ [
             "crate-hello-clippy"
             "crate-hello-test"
+            "crate-shout"
+            "crate-shout-clippy"
+            "crate-shout-test"
           ]
         ) "crate2nixWorkspace: checks are named differently";
+        assert lib.assertMsg
+          (
+            lib.elem "shout" (greetOf fixture.members.hello).crateFeatures
+            && (greetOf fixture.members.hello).drvPath == (greetOf fixture.members.shout).drvPath
+            && !lib.elem "shout" (greetOf perPackage.members.hello).crateFeatures
+          )
+          "crate2nixWorkspace: the members' features are not unified, or are with featureUnification = \"package\"";
         assert lib.assertMsg (
           helloClippy.name == "rust_hello-0.1.0-clippy"
           && has ''RUSTC_DRIVER="clippy-driver"'' helloClippy

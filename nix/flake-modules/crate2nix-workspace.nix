@@ -6,11 +6,16 @@
 # repository; a project flake with sources of its own calls it directly.
 # See the skill `rust-build`.
 #
-# Every dependency of a test or clippy graph is the derivation of the
-# package, so the dependencies compile once; the member itself, and a
-# member it depends on, compiles again with the test flags (and
-# clippy-driver for the one linted). A registry dependency differs only
-# where the dev-dependencies change its features, as with cargo.
+# `featureUnification = "workspace"` (the default) resolves the features
+# of the dependencies for all members together, as `cargo build` at the
+# workspace root does: the members' packages share one derivation of each
+# dependency. The test and clippy graphs share a second feature set, which
+# adds the features that the members' dev-dependencies enable; a
+# dependency whose features they do not change is the package's
+# derivation, so it compiles once. The member itself, and a member it
+# depends on, compiles again with the test flags (and clippy-driver for
+# the one linted). With "package", each member's graph has the features
+# that member needs, as `cargo build -p <member>`.
 #
 # buildRustCrate reads `useClippy`, `clippy`, `rust` and `buildTests` from
 # the crate's own attributes, not from `crateOverrides` (nixpkgs'
@@ -71,7 +76,19 @@
   # top of their source (or its `workspace_member`). Every crate's
   # derivation changes; null builds as without it.
   repository ? null,
+  # How crate2nix resolves the features of the dependencies (the
+  # `featureUnification` argument of Cargo.nix): "workspace", for all
+  # members together, so that their packages share one derivation of each
+  # dependency, and their tests and clippy a second one; "package", for
+  # each member on its own. A Cargo.nix without the argument (crate2nix
+  # 0.15.0 and older) builds as "package", with a warning for
+  # "workspace".
+  featureUnification ? "workspace",
 }:
+assert lib.assertOneOf "crate2nixWorkspace: featureUnification" featureUnification [
+  "package"
+  "workspace"
+];
 assert lib.assertMsg (repository == null || builtins.isPath repository.root or null)
   "crate2nixWorkspace: repository.root must be a path (e.g. ./.), not ${
     lib.generators.toPretty { } (repository.root or null)
@@ -217,11 +234,25 @@ let
     else
       p.buildRustCrate;
 
-  cargoNix = import (root + "/Cargo.nix") (
+  cargoNixFunction = import (root + "/Cargo.nix");
+  # A Cargo.nix of crate2nix 0.15.0 or older has no `featureUnification`.
+  unificationArgs =
+    if (builtins.functionArgs cargoNixFunction) ? featureUnification then
+      { inherit featureUnification; }
+    else if featureUnification == "package" then
+      { }
+    else
+      lib.warn ''
+        crate2nixWorkspace: ${toString root}/Cargo.nix has no `featureUnification` argument, so each
+        member resolves the features of its dependencies on its own, and the members build them more
+        than once. Regenerate it with a crate2nix that has the argument (newer than 0.15.0), or pass
+        featureUnification = "package".'' { };
+  cargoNix = cargoNixFunction (
     {
       inherit pkgs;
       defaultCrateOverrides = buildOverrides;
     }
+    // unificationArgs
     // lib.optionalAttrs timeRustc { inherit buildRustCrateForPkgs; }
   );
   inherit (cargoNix) workspaceMembers;

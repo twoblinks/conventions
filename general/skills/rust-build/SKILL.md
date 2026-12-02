@@ -1,6 +1,6 @@
 ---
 name: rust-build
-description: How Nix builds Rust with the conventions' toolchain and settings - nixpkgs packages, programs built with cargo (buildRustPackage), crate2nix workspaces (codegen units, opt-level, LTO, bitcode in rlibs, per-crate overrides), Cargo profiles, the linker (rust-lld, RUNPATH), the build directory in binaries (same bytes with and without the sandbox, and what the remap misses), source paths relative to the repository (`file!()`) and the toolchain version. Use when packaging Rust with Nix or changing how it compiles.
+description: How Nix builds Rust with the conventions' toolchain and settings - nixpkgs packages, programs built with cargo (buildRustPackage), crate2nix workspaces (codegen units, opt-level, LTO, bitcode in rlibs, per-crate overrides, features unified across members), Cargo profiles, the linker (rust-lld, RUNPATH), the build directory in binaries (same bytes with and without the sandbox, and what the remap misses), source paths relative to the repository (`file!()`) and the toolchain version. Use when packaging Rust with Nix or changing how it compiles.
 ---
 
 # Rust builds
@@ -160,13 +160,17 @@ Per crate, through the arguments of `Cargo.nix`
 - `buildRustCrateForPkgs = pkgs: crate: pkgs.buildRustCrate (crate // ...)`
   for a rule over all crates.
 - `release = false` for a debug build of everything.
+- `featureUnification`: `"package"` (default) resolves the features of
+  the dependencies for each member on its own (`cargo build -p <m>`),
+  `"workspace"` for all members together (`cargo build` at the workspace
+  root). crate2nix 0.15.0 and older write a Cargo.nix without it.
 - `crate-config.nix` next to `Cargo.nix`, if present, is passed as
   `crateConfig`.
 
 ## Workspaces (`pkgs.crate2nixWorkspace`)
 
 `pkgs.crate2nixWorkspace { root; crateOverrides; testCrateOverrides;
-lints; lockFile; timeRustc; repository; }` reads `root/Cargo.nix` (and `Cargo.toml`,
+lints; lockFile; timeRustc; repository; featureUnification; }` reads `root/Cargo.nix` (and `Cargo.toml`,
 `Cargo.lock`) and returns:
 
 | Attribute | What |
@@ -187,11 +191,8 @@ source in the store: a test that reads a fixture through
 tests, also without Nix's sandbox (the CI runners), where the build
 directory of the compile is gone by then. `crateOverrides` apply to everything,
 `testCrateOverrides` on top of them to the test and clippy graphs (a
-member's `src` with the README a test reads). Every dependency of a test
-or clippy graph is the derivation of the package, so the dependencies
-compile once; the member itself, and a member it depends on, compiles
-again with the test flags. A registry dependency differs only where the
-dev-dependencies change its features, as with cargo.
+member's `src` with the README a test reads). The member itself, and a
+member it depends on, compiles again with the test flags.
 
 The clippy derivation compiles with `pkgs.rustLintToolchain`, the
 toolchain with clippy, for rustc and clippy-driver both, so clippy-driver's
@@ -263,6 +264,37 @@ the linted crate's lib and binaries are missing, its dependencies and
 test harnesses are there. A CI step that reads the build logs can turn
 the lines into records of compile times.
 
+### Features (`featureUnification`)
+
+crate2nixWorkspace passes `featureUnification = "workspace"` (its
+default) to Cargo.nix: the features of the dependencies are resolved for
+all members together, as `cargo build` and `cargo test` at the workspace
+root do. buildRustCrate hashes a crate's features and its dependencies
+into its derivation, so with features resolved per member, a dependency
+that two members use with different features builds twice, and so does
+every crate above it.
+
+- The packages of all members share one feature set, so one derivation
+  of each dependency.
+- The test and clippy graphs share a second one: the packages' features
+  plus those that the dev-dependencies of all members enable. They never
+  reach the packages (`tokio`'s `test-util` stays in the tests). A
+  dependency whose features the dev-dependencies do not change is the
+  package's derivation.
+- Every member's binary is compiled against the union of what the
+  members enable. Features that change behaviour, not only add code,
+  then reach members that did not ask for them: two rustls crypto
+  providers (`ring` and `aws-lc-rs`: rustls no longer picks one, so a
+  program installs one explicitly with `install_default`), a switch
+  between `openssl` and `rustls`, an allocator, a log level fixed at
+  compile time. `cargo build` at the workspace root shows the same.
+- `featureUnification = "package"` (option
+  `conventions.rust.workspace.featureUnification` of `flakeModules.rust`)
+  resolves each member on its own, like `cargo build -p <m>`.
+- A Cargo.nix without the argument (crate2nix 0.15.0 and older, which is
+  what nixpkgs has) builds as `"package"`, with an evaluation warning;
+  regenerate it with a newer crate2nix.
+
 ### Source paths (`repository`)
 
 buildRustCrate compiles in the crate's directory with relative paths, so
@@ -327,7 +359,7 @@ checks = ws.checks { testInputs.web = [ pkgs.cacert pkgs.postgresql ]; } // {
 With `flakeModules.rust`, the same through `conventions.rust.workspace`:
 `crateOverrides`, `testCrateOverrides`, `testInputs` (every test),
 `crateTestInputs.<member>`, `crate2nixTests`, `crate2nixClippy`,
-`timeRustc`, `repository` (the workspace is then read from
+`timeRustc`, `featureUnification`, `repository` (the workspace is then read from
 `root` + `conventions.projectPath`, which must be `conventions.src`'s
 files) and `cargoTest` (the cargo `rust-test` check; only it runs doc
 tests).

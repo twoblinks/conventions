@@ -18,3 +18,10 @@ pub fn location() -> &'static str {
 pub fn crate_path() -> Option<&'static str> {
     option_env!("TWOBLINKS_CRATE_PATH")
 }
+
+/// The greeting for `name`, in capitals (the feature `shout`).
+#[cfg(feature = "shout")]
+#[must_use]
+pub fn shout(name: &str) -> String {
+    greeting(name).to_uppercase()
+}
