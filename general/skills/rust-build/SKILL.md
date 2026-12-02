@@ -1,6 +1,6 @@
 ---
 name: rust-build
-description: How Nix builds Rust with the conventions' toolchain and settings - nixpkgs packages, programs built with cargo (buildRustPackage), crate2nix workspaces (codegen units, opt-level, LTO, per-crate overrides), Cargo profiles, the linker (rust-lld, RUNPATH), the build directory in binaries (same bytes with and without the sandbox, and what the remap misses), source paths relative to the repository (`file!()`) and the toolchain version. Use when packaging Rust with Nix or changing how it compiles.
+description: How Nix builds Rust with the conventions' toolchain and settings - nixpkgs packages, programs built with cargo (buildRustPackage), crate2nix workspaces (codegen units, opt-level, LTO, bitcode in rlibs, per-crate overrides), Cargo profiles, the linker (rust-lld, RUNPATH), the build directory in binaries (same bytes with and without the sandbox, and what the remap misses), source paths relative to the repository (`file!()`) and the toolchain version. Use when packaging Rust with Nix or changing how it compiles.
 ---
 
 # Rust builds
@@ -72,11 +72,13 @@ stable only on `x86_64-unknown-linux-gnu`.
 - `extraRustcOpts` come after these flags, and rustc takes the last
   `-C opt-level`. `extraRustcOptsForBuildRs` is for `build.rs`,
   `extraRustcOptsForProcMacro` replaces `extraRustcOpts` for proc macros.
-- No `-C lto` and no `-C embed-bitcode=no`: rlibs carry bitcode, so
-  `-C lto=thin` on a binary does cross-crate LTO. Without it there is no
-  LTO at all (one codegen unit has no local ThinLTO either).
+- No `-C lto` and no `-C embed-bitcode=no` by nixpkgs' default: rlibs
+  would carry LLVM bitcode next to the object code. The overlay leaves it
+  out ("Bitcode in rlibs" below). There is no LTO at all (one codegen unit
+  has no local ThinLTO either).
 
-The overlay's `buildRustCrate` builds with `pkgs.rustToolchain` and applies
+The overlay's `buildRustCrate` builds with `pkgs.rustToolchain`, leaves the
+bitcode out of the rlibs (below) and applies
 `pkgs.rustLocalCrateSettings` to local crates, those whose `src` is not a
 derivation: the workspace and path dependencies (crate2nix writes
 `lib.cleanSourceWith`). Their sources lose their Markdown files, so a README
@@ -102,6 +104,50 @@ serde_json loop, on 18 cores (Nix `cores = 0`, `max-jobs = 18`):
 
 Change them with an overlay after `overlays.rust`:
 `rustLocalCrateSettings = prev.rustLocalCrateSettings // { lto = "thin"; }`.
+
+### Bitcode in rlibs (`rustEmbedBitcode`)
+
+Only LTO reads the bitcode in an rlib. Generic and `#[inline]` functions
+are compiled in the crate that uses them from the MIR in the rlib's
+metadata (`lib.rmeta`), everything else is linked from its object code.
+So the overlay's `buildRustCrate` passes `-C embed-bitcode=no` to the
+crates, local or not, as cargo does for a profile without LTO: rlibs are
+smaller and rustc writes less.
+
+The flag also changes the object code of crates built with one codegen
+unit (the dependencies), so binaries are not the same bytes with and
+without it: with bitcode, rustc runs LLVM's ThinLTO pre-link pipeline,
+takes the bitcode and then runs the module optimization pipeline; without,
+the per-module default pipeline, as in cargo's builds.
+
+LTO on a binary needs the bitcode of every rlib it links ("failed to get
+bitcode from object file for LTO (Can't find section .llvmbc)" otherwise),
+so the switch is one for all crates: `pkgs.rustEmbedBitcode`, by default
+`rustLocalCrateSettings.lto != null`. Setting `lto` therefore keeps the
+bitcode everywhere and rebuilds every crate once; `lto` with
+`rustEmbedBitcode = false` fails evaluation.
+
+- A crate that asks for LTO by itself (`-C lto` in its `extraRustcOpts`):
+  set `rustEmbedBitcode = true` in the overlay; rustc refuses `-C lto`
+  together with `-C embed-bitcode=no`.
+- One crate with bitcode: `-C embed-bitcode=yes` in its `extraRustcOpts`
+  (the overlay's flag comes first, rustc takes the last).
+- The overlay puts the flag into a crate's `extraRustcOpts` before
+  buildRustCrate applies `crateOverrides`. An override must append
+  (`extraRustcOpts = (attrs.extraRustcOpts or [ ]) ++ [ ... ]`): one that
+  replaces the list drops the flag, and that crate's rlib has bitcode
+  again (harmless, only bigger). A proc macro with
+  `extraRustcOptsForProcMacro` does not get it either; it builds no rlib.
+- The flag goes to a crate's library, binaries and tests
+  (`extraRustcOpts`); rustc embeds bitcode only when it writes an rlib,
+  so a binary's own compile is the same with it. Build scripts do not get
+  it.
+- The standard library's rlibs keep their bitcode: they come with the
+  toolchain.
+
+Check `rust-bitcode` asserts the flags, builds the fixture with and
+without `lto` and, on Linux, looks for the section `.llvmbc` in a built
+rlib of each.
 
 Per crate, through the arguments of `Cargo.nix`
 (`import ./Cargo.nix { inherit pkgs; ... }`):
