@@ -163,7 +163,8 @@ Per crate, through the arguments of `Cargo.nix`
 - `featureUnification`: `"package"` (default) resolves the features of
   the dependencies for each member on its own (`cargo build -p <m>`),
   `"workspace"` for all members together (`cargo build` at the workspace
-  root). crate2nix 0.15.0 and older write a Cargo.nix without it.
+  root). The released crate2nix 0.15.0 (nixpkgs' crate2nix) writes a
+  Cargo.nix without it; crate2nix's master has it.
 - `crate-config.nix` next to `Cargo.nix`, if present, is passed as
   `crateConfig`.
 
@@ -180,7 +181,8 @@ lints; lockFile; timeRustc; repository; featureUnification; }` reads `root/Cargo
 | `test <member> { inputs ? [ ]; env ? { }; }` | The member's unit and integration tests, run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. |
 | `clippy <member>` | The member's lib, bins and tests compiled with clippy-driver, the `[workspace.lints]` of `Cargo.toml` (`lints`) and `-D warnings`, at `-C opt-level=0` (lints run before code generation, and nothing runs the output). |
 | `cargoNixCurrent` | Fails when `Cargo.nix` does not list the packages of `Cargo.lock`, by name and version. |
-| `checks { testInputs ? { }; tests ? true; clippy ? true; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member, and `cargo-nix`. |
+| `unifiedFeatures` | With `"workspace"`, fails when the shared feature sets are not the unions of the members' own ("Features" below). |
+| `checks { testInputs ? { }; tests ? true; clippy ? true; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member, `cargo-nix` and `feature-unification`. |
 | `lint { src; sourceRoot ? null; withClippy ? false; }` | `checks/rust-lint.nix`: rustfmt, cargo deny and, with `withClippy`, clippy with cargo; `pkgs.rustLintToolchain`. It vendors git dependencies with the hashes of crate2nix's `crate-hashes.json`. |
 
 Tests and clippy build the members with the packages' release settings
@@ -266,20 +268,22 @@ the lines into records of compile times.
 
 ### Features (`featureUnification`)
 
-crate2nixWorkspace passes `featureUnification = "workspace"` (its
-default) to Cargo.nix: the features of the dependencies are resolved for
-all members together, as `cargo build` and `cargo test` at the workspace
-root do. buildRustCrate hashes a crate's features and its dependencies
-into its derivation, so with features resolved per member, a dependency
-that two members use with different features builds twice, and so does
-every crate above it.
+Where Cargo.nix takes the argument, crate2nixWorkspace passes
+`featureUnification = "workspace"` to it (its default, `null`): the
+features of the dependencies are resolved for all members together, as
+`cargo build` and `cargo test` at the workspace root do. buildRustCrate
+hashes a crate's features and its dependencies into its derivation, so
+with features resolved per member, a dependency that two members use with
+different features builds twice, and so does every crate above it.
 
 - The packages of all members share one feature set, so one derivation
   of each dependency.
 - The test and clippy graphs share a second one: the packages' features
-  plus those that the dev-dependencies of all members enable. They never
-  reach the packages (`tokio`'s `test-util` stays in the tests). A
-  dependency whose features the dev-dependencies do not change is the
+  plus those that the dev-dependencies of all members enable. Those reach
+  the packages only where a normal dependency enables them too (`tokio`'s
+  `test-util`, which a dev-dependency enables, stays in the tests unless
+  a normal dependency also enables it). A dependency whose features, and
+  whose dependencies' features, the dev-dependencies do not change is the
   package's derivation.
 - Every member's binary is compiled against the union of what the
   members enable. Features that change behaviour, not only add code,
@@ -290,21 +294,28 @@ every crate above it.
   compile time. `cargo build` at the workspace root shows the same.
 - crate2nix can enable more than cargo: it records an optional
   dependency that a feature turns on (`dep:rustls`) under the
-  dependency's name and, when it resolves the crate again from another
-  member, expands that name as a feature of the same name. reqwest's
+  dependency's name and, when it resolves the crate again with more
+  features, expands that name as a feature of the same name. reqwest's
   `rustls-no-provider` turns on its dependency `rustls`, and its feature
-  `rustls` brings aws-lc-rs. Compare a workspace's resolution with
-  cargo's before switching: Cargo.nix keeps cargo's features of the whole
-  workspace in each crate's `resolvedDefaultFeatures` (crate2nix also
-  lists dependency names, `dep:` and `<dep>/<feature>` entries, which it
-  leaves out); a feature beyond those is the bug. Such a workspace stays
-  on `"package"`.
-- `featureUnification = "package"` (option
-  `conventions.rust.workspace.featureUnification` of `flakeModules.rust`)
-  resolves each member on its own, like `cargo build -p <m>`.
-- A Cargo.nix without the argument (crate2nix 0.15.0 and older, which is
-  what nixpkgs has) builds as `"package"`, with an evaluation warning;
-  regenerate it with a newer crate2nix.
+  `rustls` brings aws-lc-rs. This happens with `"package"` too, where a
+  member reaches a crate twice; with `"workspace"` every member resolves
+  the crates again. The check `feature-unification` of
+  `crate2nixWorkspace`'s `checks` (`unifiedFeatures`) fails, naming the
+  features, when the shared sets are not the unions of the members' own;
+  such a workspace stays on `"package"`. It does not see what the bug
+  already adds to a member's own resolution. To compare with cargo itself:
+  `cargo tree --workspace -e no-dev -f '{p} {f}' --target <triple>` for
+  the packages' set, `-e normal,build,dev` for the tests'. Cargo.nix's
+  `resolvedDefaultFeatures` is cargo's resolution with the
+  dev-dependencies and all platforms, so only an upper bound.
+- `featureUnification`: `"package"` resolves each member on its own, like
+  `cargo build -p <m>`; `"workspace"` fails evaluation for a Cargo.nix
+  without the argument; `null` picks `"workspace"` where Cargo.nix takes
+  it and `"package"` otherwise, silently. `flakeModules.rust`:
+  `conventions.rust.workspace.featureUnification`. A repository that
+  generates its Cargo.nix with a crate2nix that writes the argument passes
+  `"workspace"`, so that a Cargo.nix of the released crate2nix fails
+  instead of building every member's dependencies on their own.
 
 ### Source paths (`repository`)
 

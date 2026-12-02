@@ -605,7 +605,8 @@ in
         '';
 
       # crate2nixWorkspace: the checks have their names; the members share
-      # `greet` with the features of both (featureUnification); the clippy
+      # `greet` with the features of both (featureUnification), which are
+      # the union of the members' own (`feature-unification`); the clippy
       # derivation compiles the member's binary and tests with clippy-driver
       # and the toolchain that has it, the workspace lints and the test
       # flags; the test run has its inputs and environment; `binary` is the
@@ -625,6 +626,7 @@ in
             "crate-shout"
             "crate-shout-clippy"
             "crate-shout-test"
+            "feature-unification"
           ]
         ) "crate2nixWorkspace: checks are named differently";
         assert lib.assertMsg
@@ -675,6 +677,7 @@ in
         pkgs.linkFarm "rust-crate2nix" (
           {
             cargo-nix = fixture.cargoNixCurrent;
+            feature-unification = fixture.unifiedFeatures;
             test = fixture.test "hello" { };
           }
           // {

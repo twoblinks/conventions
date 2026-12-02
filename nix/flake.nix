@@ -130,6 +130,34 @@
                 ) "flakeModules.rust: workspace.timeRustc does not reach crate2nixWorkspace";
                 pkgs.writeText "rust-module-time-rustc" "";
 
+              # flakeModules.rust passes `workspace.featureUnification` on to
+              # crate2nixWorkspace: `hello` gets `greet`'s feature `shout`,
+              # which the member `shout` enables, by default and with
+              # "workspace", not with "package".
+              rust-module-feature-unification =
+                let
+                  shouts =
+                    featureUnification:
+                    let
+                      flake = moduleFlake {
+                        name = "rust-module-feature-unification";
+                        modules = [ flakeModules.rust ];
+                        config.perSystem.conventions = {
+                          src = ./checks/rust-workspace;
+                          rust.workspace = { inherit featureUnification; };
+                        };
+                      };
+                      greet = lib.findFirst (
+                        dep: dep.crateName == "greet"
+                      ) { } flake.checks.${system}.crate-hello.dependencies;
+                    in
+                    lib.elem "shout" (greet.crateFeatures or [ ]);
+                in
+                assert lib.assertMsg (
+                  shouts null && shouts "workspace" && !shouts "package"
+                ) "flakeModules.rust: workspace.featureUnification does not reach crate2nixWorkspace";
+                pkgs.writeText "rust-module-feature-unification" "";
+
               # flakeModules.rust passes `workspace.repository` on to
               # crate2nixWorkspace, with the workspace at
               # `conventions.projectPath` below its root.
