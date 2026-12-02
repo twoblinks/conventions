@@ -3,7 +3,10 @@
 # ///
 """Checks the licenses of every package in package-lock.json, dev
 dependencies too: permissive and weak copyleft only (the rule
-`dependencies`). Prints the counts; fails on any other license.
+`dependencies`). Prints the counts; fails on any other license. Not
+local directory packages (`file:` dependencies on a directory, and
+npm's links to them), which it takes as the repository's own code; the
+packages they depend on are checked like any other.
 
     python3 licenses.py [--exceptions exceptions.json] package-lock.json
 
@@ -99,6 +102,8 @@ def main() -> int:
     for path, package in lock["packages"].items():
         if not path:
             continue  # the project itself
+        if package.get("link") or "node_modules/" not in path:
+            continue  # a local directory package (`file:`) or a link to one
         name = path.rsplit("node_modules/", 1)[-1]
         key = f"{name}@{package.get('version')}"
         license = package.get("license") or exceptions.get(key)
