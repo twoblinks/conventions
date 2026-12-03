@@ -297,10 +297,14 @@ different features builds twice, and so does every crate above it.
   program installs one explicitly with `install_default`), a switch
   between `openssl` and `rustls`, an allocator, a log level fixed at
   compile time. `cargo build` at the workspace root shows the same.
-- The shared sets are the members' own sets unified as cargo does:
-  their union, plus what weak dependency features (`d?/f`) add where one
-  member enables `d` and another the feature. crate2nix's own tests cover
-  its resolution; no check here compares it.
+- The shared sets are the members' own sets unified as cargo does
+  (their union, plus what weak dependency features (`d?/f`) add where one
+  member enables `d` and another the feature), with one known
+  difference: crate2nix enables an optional dependency's implicit
+  feature when only target-specific features name it (tokio's
+  `windows-sys` on Linux), harmless where the crate's code does not use
+  that feature. crate2nix's own tests cover its resolution; no check here
+  compares it.
 - To compare with cargo itself: `cargo tree --workspace -e no-dev -f
   '{p} {f}' --target <triple> --prefix none` for the packages' set, `-e
   normal,build,dev` for the tests'. With resolver 2 and 3, cargo tree
@@ -310,10 +314,7 @@ different features builds twice, and so does every crate above it.
   also for crates that define no such feature, `dep:x`, `x/y` and the
   bare names of enabled optional dependencies, which cargo tree does not
   print; cargo tree's `{f}` lists an optional dependency's implicit
-  feature where the crate does not use `dep:`. One known difference:
-  crate2nix enables an optional dependency's implicit feature when only
-  target-specific features name it (tokio's `windows-sys` on Linux),
-  harmless where the crate's code does not use that feature. Cargo.nix's
+  feature where the crate does not use `dep:`. Cargo.nix's
   `resolvedDefaultFeatures` is cargo's resolution with the
   dev-dependencies and all platforms, so only an upper bound.
 - `featureUnification`: `"package"` resolves each member on its own, like

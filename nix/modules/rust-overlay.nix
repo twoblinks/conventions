@@ -454,6 +454,15 @@ in
           r = depOf "r" unification.members.two;
         in
         (if name == "r" then r else depOf name r).crateFeatures;
+      # `r`'s features in a graph of `two` as cargo tree prints them: without
+      # crate2nix's `dep:x` and `x/y` entries and the `default` it asks for
+      # (`r` defines none).
+      cargoFeaturesOfR =
+        drv:
+        lib.sort lib.lessThan (
+          lib.filter (f: !(lib.hasPrefix "dep:" f || lib.hasInfix "/" f || f == "default"))
+            (depOf "r" drv).crateFeatures
+        );
       # The features of `y` that `one` builds for the build platform.
       hostY =
         (lib.findFirst (dep: dep.crateName == "y") null unification.members.one.buildDependencies)
@@ -659,7 +668,20 @@ in
           "crate2nixWorkspace: the members' features are not unified, or are with featureUnification = \"package\"";
         assert lib.assertMsg
           (
-            !lib.elem "extra" (unificationFeatures "r")
+            # The packages' set and the tests' and clippy's, as `cargo tree
+            # -e no-dev` and `-e normal,build,dev` give them.
+            cargoFeaturesOfR unification.members.two == [
+              "other"
+              "plain"
+              "weak"
+            ]
+            &&
+              cargoFeaturesOfR (unification.clippy "two") == [
+                "other"
+                "plain"
+                "weak"
+              ]
+            && !lib.elem "extra" (unificationFeatures "r")
             && lib.elem "std" (unificationFeatures "x")
             && lib.elem "std" (unificationFeatures "z")
             && lib.elem "a" (depOf "y" (depOf "x" (depOf "r" unification.members.two))).crateFeatures
