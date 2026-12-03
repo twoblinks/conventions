@@ -8,7 +8,7 @@
 # rust-toolchain.toml, `rust-toolchain`. With a committed Cargo.nix
 # (crate2nix), every workspace member is a package and gets the checks of
 # pkgs.crate2nixWorkspace: `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy`
-# `cargo-nix` and `feature-unification`, with the features of the
+# and `cargo-nix`, with the features of the
 # dependencies resolved for all members together where Cargo.nix allows
 # it (`workspace.featureUnification`). With
 # `workspace.repository`, their `file!()` paths are relative to the

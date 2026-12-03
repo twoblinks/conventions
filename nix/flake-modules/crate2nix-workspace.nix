@@ -16,9 +16,7 @@
 # so it compiles once. The member itself, and a member it depends on,
 # compiles again with the test flags (and clippy-driver for the one
 # linted). With "package", each member's graph has the features that
-# member needs, as `cargo build -p <member>`. The check
-# `feature-unification` asserts that the shared sets are the members' own,
-# unified as cargo does.
+# member needs, as `cargo build -p <member>`.
 #
 # buildRustCrate reads `useClippy`, `clippy`, `rust` and `buildTests` from
 # the crate's own attributes, not from `crateOverrides` (nixpkgs'
@@ -26,11 +24,7 @@
 # sets them through crate2nix's `buildRustCrateForPkgsFunc`, and takes the
 # graph with the dev-dependencies from `internal.builtRustCratesWithFeatures`
 # (crate2nix's private API, as `cargoNixCurrent` does with
-# `internal.crates` and `featureDifferences` with its `workspaceMemberIds`,
-# `splitHostFeatures`, `makeDefaultTarget`, `mergePackageFeaturesByKind`,
-# `filterEnabledDependencies`, `expandAndEnableFeatures`,
-# `dependencyFeatures` and `workspaceMergedFeatures`; check them after a
-# crate2nix upgrade).
+# `internal.crates`; check them after a crate2nix upgrade).
 #
 # `repository` remaps the source paths of every crate of the three graphs
 # (`file!()`, so panic locations, tracing's call sites and debug info).
@@ -449,6 +443,14 @@ let
         only in Cargo.nix: ${toString extra}'';
     pkgs.runCommand "cargo-nix" { } "touch $out";
 
+  # FIXME: remove `featureDifferences` and `unifiedFeatures`. They copy
+  # crate2nix's internal feature resolution (its `workspaceMemberIds`,
+  # `splitHostFeatures`, `makeDefaultTarget`, `mergePackageFeaturesByKind`,
+  # `filterEnabledDependencies`, `expandAndEnableFeatures`,
+  # `dependencyFeatures` and `workspaceMergedFeatures`), break on every
+  # crate2nix upgrade, and crate2nix's own tests cover that resolution.
+  # No check and nothing in this repository uses them any more.
+  #
   # With "workspace", the shared feature sets must be what the members
   # resolve on their own, unified as cargo does: the union of the members'
   # package sets (for the tests, of their test and package sets), with
@@ -646,8 +648,7 @@ in
 
   # Checks of every member: `crate-<m>` (the package), `crate-<m>-test`
   # (its tests, with `testInputs.<m>` on PATH; when `tests`),
-  # `crate-<m>-clippy` (when `clippy`), `cargo-nix` and
-  # `feature-unification`.
+  # `crate-<m>-clippy` (when `clippy`) and `cargo-nix`.
   checks =
     {
       testInputs ? { },
@@ -666,7 +667,6 @@ in
     ) workspaceMembers
     // {
       cargo-nix = cargoNixCurrent;
-      feature-unification = unifiedFeatures;
     };
 
   # rustfmt, cargo deny and, with `withClippy`, clippy with cargo on `src`

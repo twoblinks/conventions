@@ -311,12 +311,6 @@ in
         root = ../checks/rust-unification;
         featureUnification = "workspace";
       };
-      # The same with `probe` added to `r` in crate2nix's shared sets
-      # (../checks/rust-unification/fault/Cargo.nix).
-      unificationFault = rustPkgs.crate2nixWorkspace {
-        root = ../checks/rust-unification/fault;
-        featureUnification = "workspace";
-      };
       # The features of each member resolved on its own: `hello` without
       # `greet`'s feature `shout`, which the member `shout` enables.
       perPackage = rustPkgs.crate2nixWorkspace {
@@ -632,11 +626,9 @@ in
         '';
 
       # crate2nixWorkspace: the checks have their names; the members share
-      # `greet` with the features of both (featureUnification), which
-      # `feature-unification` accepts as cargo's unification, as it does
-      # rust-unification's weak features and its build dependency `y`
-      # without `a`, and fails on a feature that crate2nix's shared sets
-      # add (rust-unification/fault); the
+      # `greet` with the features of both (featureUnification), and
+      # rust-unification gets cargo's weak features and its build
+      # dependency `y` without `a`; the
       # clippy derivation compiles the member's binary and tests with
       # clippy-driver and the toolchain that has it, the workspace lints
       # and the test flags; the test run has its inputs and environment; `binary` is the
@@ -656,7 +648,6 @@ in
             "crate-shout"
             "crate-shout-clippy"
             "crate-shout-test"
-            "feature-unification"
           ]
         ) "crate2nixWorkspace: checks are named differently";
         assert lib.assertMsg
@@ -668,24 +659,13 @@ in
           "crate2nixWorkspace: the members' features are not unified, or are with featureUnification = \"package\"";
         assert lib.assertMsg
           (
-            unification.featureDifferences == [ ]
-            && (builtins.tryEval unification.unifiedFeatures.drvPath).success
-            && !lib.elem "extra" (unificationFeatures "r")
+            !lib.elem "extra" (unificationFeatures "r")
             && lib.elem "std" (unificationFeatures "x")
             && lib.elem "std" (unificationFeatures "z")
             && lib.elem "a" (depOf "y" (depOf "x" (depOf "r" unification.members.two))).crateFeatures
             && !lib.elem "a" hostY
           )
-          "crate2nixWorkspace: feature-unification reports cargo's weak-feature unification, or crate2nix enables `r`'s own feature `x` for its dependency `x`";
-        assert lib.assertMsg (
-          unificationFault.featureDifferences == [
-            "build r: +probe"
-            "build host r: +probe"
-            "test r: +probe"
-            "test host r: +probe"
-          ]
-          && !(builtins.tryEval unificationFault.unifiedFeatures.drvPath).success
-        ) "crate2nixWorkspace: feature-unification misses a feature that crate2nix's shared sets add";
+          "crate2nixWorkspace: crate2nix's shared sets miss cargo's weak-feature unification, or enable `r`'s own feature `x` for its dependency `x`";
         assert lib.assertMsg (
           helloClippy.name == "rust_hello-0.1.0-clippy"
           && has ''RUSTC_DRIVER="clippy-driver"'' helloClippy
@@ -727,7 +707,6 @@ in
         pkgs.linkFarm "rust-crate2nix" (
           {
             cargo-nix = fixture.cargoNixCurrent;
-            feature-unification = fixture.unifiedFeatures;
             test = fixture.test "hello" { };
           }
           // {
