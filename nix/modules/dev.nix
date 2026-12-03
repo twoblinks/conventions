@@ -37,7 +37,7 @@
           text =
             builtins.replaceStrings
               [ "@ref@" ]
-              [ (lib.escapeShellArg "github:nix-community/crate2nix/1a6504bf7baa60d4facfd9347e000fcac432218d") ]
+              [ (lib.escapeShellArg "github:nix-community/crate2nix/4de4bb92dd32f330d0066a43cad3cfc44b4d6382") ]
               (builtins.readFile ./crate2nix.sh);
         })
         # For the conventions tool's tests.

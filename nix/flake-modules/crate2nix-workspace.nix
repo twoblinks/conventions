@@ -27,8 +27,9 @@
 # graph with the dev-dependencies from `internal.builtRustCratesWithFeatures`
 # (crate2nix's private API, as `cargoNixCurrent` does with
 # `internal.crates` and `featureDifferences` with its `workspaceMemberIds`,
-# `makeDefaultTarget`, `mergePackageFeatures`, `filterEnabledDependencies`,
-# `expandFeatures` and `workspaceMergedFeatures`; check them after a
+# `splitHostFeatures`, `makeDefaultTarget`, `mergePackageFeaturesByKind`,
+# `filterEnabledDependencies`, `expandAndEnableFeatures`,
+# `dependencyFeatures` and `workspaceMergedFeatures`; check them after a
 # crate2nix upgrade).
 #
 # `repository` remaps the source paths of every crate of the three graphs
@@ -454,84 +455,127 @@ let
   # each crate's features propagated to its dependencies again. That adds
   # what weak dependency features bring: `d?/f` of a crate whose optional
   # dependency `d` some member enables gives `d` the feature `f` (and what
-  # `f` enables), also where no member has both. Anything beyond is
-  # crate2nix's own: it takes
-  # the name of an enabled optional dependency for a feature of the same
-  # name when it resolves a crate again (reqwest's `rustls`, which brings
-  # aws-lc-rs). Compared as buildRustCrate passes features to rustc
-  # (nixpkgs' build-rust-crate drops them): without crate2nix's `dep:x`
-  # and `x/y` entries, which only steer the resolution.
+  # `f` enables), also where no member has both. Anything beyond is a bug
+  # of crate2nix's resolution. With cargo's feature resolver "2" or later
+  # (`internal.splitHostFeatures`), the crates built for the build
+  # platform (build dependencies, proc macros and their dependencies) have
+  # sets of their own, `host` next to `target`, and are compared apart.
+  # Compared as buildRustCrate passes features to rustc (nixpkgs'
+  # build-rust-crate drops them): without crate2nix's `dep:x` and `x/y`
+  # entries, which only steer the resolution.
   featureDifferences =
     let
       inherit (cargoNix) internal;
       memberIds = internal.workspaceMemberIds;
+      split = internal.splitHostFeatures;
+      # Without `split`, crate2nix's `host` is `target`: only `target` is
+      # propagated.
+      kinds = [ "target" ] ++ lib.optional split "host";
       targetFor =
         runTests:
         internal.makeDefaultTarget pkgs.stdenv.hostPlatform
         // {
           test = runTests;
         };
+      hostTarget = internal.makeDefaultTarget pkgs.stdenv.buildPlatform;
+      # `{ target; host; }`, as crate2nix's workspaceMergedFeatures.
       resolve =
         runTests: packageId:
-        internal.mergePackageFeatures {
-          inherit packageId runTests;
+        internal.mergePackageFeaturesByKind {
+          inherit packageId runTests hostTarget;
           features = [ "default" ];
           target = targetFor runTests;
         };
       unionOf = sets: lib.zipAttrsWith (_: vs: lib.unique (lib.concatLists vs)) sets;
+      unionByKind = sets: lib.genAttrs kinds (kind: unionOf (map (s: s.${kind}) sets));
       # Propagates each crate's features to its enabled dependencies, as
       # crate2nix's resolution does, until nothing changes: a dependency
       # gets the features its dependents ask for (its default, those named
       # in the dependency, `d/f` and, once `d` is enabled, weak `d?/f`),
       # expanded with its feature map, and the optional dependencies these
-      # enable. Only the incoming features are expanded, never a crate's
-      # own list: that holds the names of enabled optional dependencies,
-      # which crate2nix's bug takes for features.
+      # enable. Into `host` where crate2nix puts it: the dependencies of a
+      # `host` crate, and with `split` build dependencies and proc macros.
       propagate =
         runTests: sets:
         let
           incomingOf =
-            id:
+            kind: id:
             let
               config = internal.crates.${id};
-              features = sets.${id};
-              dependencies = internal.filterEnabledDependencies {
-                dependencies =
-                  (config.dependencies or [ ])
-                  ++ (config.buildDependencies or [ ])
-                  ++ lib.optionals (runTests && lib.elem id memberIds) (config.devDependencies or [ ]);
-                inherit features;
-                target = targetFor runTests;
-              };
+              forHost = kind == "host";
+              features = sets.${kind}.${id};
+              enabled =
+                dependencyTarget: dependencies:
+                internal.filterEnabledDependencies {
+                  inherit dependencies features;
+                  target = dependencyTarget;
+                  featureMap = config.features or { };
+                };
+              normal =
+                map
+                  (dependency: {
+                    inherit dependency;
+                    kind =
+                      if forHost || (split && internal.crates.${dependency.packageId}.procMacro or false) then
+                        "host"
+                      else
+                        "target";
+                  })
+                  (
+                    enabled (if forHost then hostTarget else targetFor runTests) (
+                      (config.dependencies or [ ])
+                      ++ lib.optionals (runTests && !forHost && lib.elem id memberIds) (config.devDependencies or [ ])
+                    )
+                  );
+              build =
+                map
+                  (dependency: {
+                    inherit dependency;
+                    kind = if forHost || split then "host" else "target";
+                  })
+                  (
+                    enabled (if forHost || split then hostTarget else targetFor runTests) (
+                      config.buildDependencies or [ ]
+                    )
+                  );
               forDependency =
-                dependency:
+                { dependency, kind }:
                 let
                   target = internal.crates.${dependency.packageId};
                 in
                 {
+                  inherit kind;
                   id = dependency.packageId;
-                  features = internal.enableFeatures (target.dependencies or [ ]) (
-                    internal.expandFeatures (target.features or { }) (internal.dependencyFeatures features dependency)
-                  );
+                  features = internal.expandAndEnableFeatures (target.features or { }) (
+                    (target.dependencies or [ ]) ++ (target.buildDependencies or [ ])
+                  ) (internal.dependencyFeatures features dependency);
                 };
             in
-            map forDependency dependencies;
+            map forDependency (normal ++ build);
+          incoming = lib.concatMap (kind: lib.concatMap (incomingOf kind) (lib.attrNames sets.${kind})) kinds;
           next = lib.foldl' (
-            acc: c: acc // { ${c.id} = lib.unique ((acc.${c.id} or [ ]) ++ c.features); }
-          ) sets (lib.concatMap incomingOf (lib.attrNames sets));
+            acc: c:
+            acc
+            // {
+              ${c.kind} = acc.${c.kind} // {
+                ${c.id} = lib.unique ((acc.${c.kind}.${c.id} or [ ]) ++ c.features);
+              };
+            }
+          ) sets incoming;
         in
         if next == sets then sets else propagate runTests next;
+      byKind = sets: sets // lib.optionalAttrs (!split) { host = sets.target; };
       builds = map (resolve false) memberIds;
       expected = {
-        build = propagate false (unionOf builds);
-        test = propagate true (unionOf (builds ++ map (resolve true) memberIds));
+        build = byKind (propagate false (unionByKind builds));
+        test = byKind (propagate true (unionByKind (builds ++ map (resolve true) memberIds)));
       };
       rustcFeatures = builtins.filter (f: !(lib.hasInfix "/" f || lib.hasPrefix "dep:" f));
       differences =
-        kind:
+        graph: kind:
         let
-          have = internal.workspaceMergedFeatures.${kind};
-          want = expected.${kind};
+          have = internal.workspaceMergedFeatures.${graph}.${kind};
+          want = expected.${graph}.${kind};
           ids = lib.unique (lib.attrNames have ++ lib.attrNames want);
           diff =
             id:
@@ -542,7 +586,7 @@ let
               missing = lib.subtractLists haveFeatures wantFeatures;
             in
             lib.optional (extra != [ ] || missing != [ ])
-              "${kind} ${id}: ${
+              "${graph}${lib.optionalString (kind == "host") " host"} ${id}: ${
                 lib.concatStringsSep " " (
                   lib.optional (extra != [ ]) "+${lib.concatStringsSep "," extra}"
                   ++ lib.optional (missing != [ ]) "-${lib.concatStringsSep "," missing}"
@@ -551,7 +595,13 @@ let
         in
         lib.concatMap diff ids;
     in
-    lib.optionals (unification == "workspace") (differences "build" ++ differences "test");
+    lib.optionals (unification == "workspace") (
+      lib.concatMap (graph: differences graph "target" ++ lib.optionals split (differences graph "host"))
+        [
+          "build"
+          "test"
+        ]
+    );
   unifiedFeatures =
     assert lib.assertMsg (featureDifferences == [ ]) ''
       crate2nixWorkspace: with featureUnification = "workspace", crate2nix resolves features in
