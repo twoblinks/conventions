@@ -1,6 +1,6 @@
 ---
 name: cli-output
-description: Write or change what a command-line program prints for people - colours, NO_COLOR, alignment and tables, clickable links, progress bars and spinners, log colours. Libraries for Rust and Python.
+description: Write or change what a command-line program prints for people - colours, NO_COLOR, alignment and tables, clickable links, progress bars and spinners, log colours. Libraries for Rust and Python. Interactive interfaces - skill `ui-design`.
 ---
 
 # Output of command-line programs
