@@ -35,7 +35,15 @@ ownership so two agents do not make competing changes; keep the usual
 checks and independent review. Reporting alone is not a handoff. Ask about
 undiscussed architecture or scope before implementing it.
 
-## Branch names
+## Branches
+
+Create a branch of your own for each pull request, as many as the work
+needs (a stack, a follow-up, an unrelated fix found on the way), and push
+them without asking. An agent whose harness names one branch for its
+session may create others for further pull requests: this rule gives it
+that permission. If the harness blocks such a push, report it; do not
+work around it. Push to branches of others only when asked, and never to
+the repository's default branch (`main`).
 
 When `CONVENTIONS_BRANCH_PREFIX` is set, start the names of branches you
 push with it: `jdoe/fix-parser`. `jj pr` does so for the branches it
