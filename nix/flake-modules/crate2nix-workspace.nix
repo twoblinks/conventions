@@ -392,11 +392,13 @@ let
 
   # The hashes of the git dependencies, for vendoring them (`lint`): from
   # crate2nix's crate-hashes.json, named `<name>-<version>` as
-  # importCargoLock wants them. Its keys are Cargo package ids,
-  # `<source>#<name>@<version>`, or `<source>#<version>` where the name is
-  # the repository's; `<source>` is the lock's `source` without its
-  # `#<commit>`. String splitting, not a URL parser: both are Cargo's
-  # notation, and the id repeats the lock's source verbatim.
+  # importCargoLock wants them. A dependency on a branch, a tag or the
+  # default branch is keyed `<name> <version> (<source>)`, with the lock's
+  # `source` and so its `#<commit>`; one pinned with `rev` by its Cargo
+  # package id, `<source>#<name>@<version>`, or `<source>#<version>` where
+  # the name is the repository's, `<source>` without the `#<commit>`.
+  # String splitting, not a URL parser: all are Cargo's notation, and the
+  # keys repeat the lock's source verbatim.
   gitOutputHashes =
     let
       hashesFile = root + "/crate-hashes.json";
@@ -409,7 +411,13 @@ let
         let
           source = lib.head (lib.splitString "#" p.source);
         in
-        hashes."${source}#${p.name}@${p.version}" or hashes."${source}#${p.version}" or null;
+        # Only a pinned dependency's hash stays valid under its package id;
+        # crate2nix ignores such keys for the others, as stale.
+        if builtins.match ".*[?&]rev=.*" source != null then
+          hashes."${p.name} ${p.version} (${p.source})" or hashes."${source}#${p.name}@${p.version}"
+            or hashes."${source}#${p.version}" or null
+        else
+          hashes."${p.name} ${p.version} (${p.source})" or null;
     in
     lib.listToAttrs (
       lib.concatMap (
