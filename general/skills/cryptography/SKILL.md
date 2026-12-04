@@ -98,4 +98,4 @@ in the project's inventory with how it is rotated.
 - Tailscale 1.106 or later adds ML-KEM-768 to the peer-to-peer handshake
   when both peers have it. A self-hosted control server must pass each
   peer's capability version on; check its release notes. Still classical:
-  the control connection, Tailnet Lock and `tailscale cert`.
+  the control connection, its lock signatures and `tailscale cert`.
