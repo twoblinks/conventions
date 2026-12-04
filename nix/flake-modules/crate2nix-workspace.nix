@@ -18,13 +18,29 @@
 # linted). With "package", each member's graph has the features that
 # member needs, as `cargo build -p <member>`.
 #
+# With "workspace", all members' tests and clippy also share one graph of
+# crate derivations, so that evaluating them instantiates each crate once:
+# Cargo.nix is imported a second time with the test overrides as its
+# `defaultCrateOverrides`, whose `internal.workspaceBuiltRustCrates.test`
+# is that graph. A member's tests are its own `build.override { runTests
+# = true; }` there, which crate2nix builds on the shared graph; its clippy
+# derivation is the member alone, added to the graph with
+# `internal.buildCrateInGraph`. The derivations are the same as with a
+# graph per member, except where that failed or linted too much: a
+# dev-dependency that depends back on the member evaluates (it gets the
+# member without its dev-dependencies, as with cargo), and clippy lints
+# only the member, not also a crate from a registry with the member's name
+# and version. Without these functions in Cargo.nix, or with "package",
+# each member's tests and clippy build a graph of their own.
+#
 # buildRustCrate reads `useClippy`, `clippy`, `rust` and `buildTests` from
 # the crate's own attributes, not from `crateOverrides` (nixpkgs'
 # build-rust-crate/default.nix, the defaults block), so the clippy variant
 # sets them through crate2nix's `buildRustCrateForPkgsFunc`, and takes the
-# graph with the dev-dependencies from `internal.builtRustCratesWithFeatures`
-# (crate2nix's private API, as `cargoNixCurrent` does with
-# `internal.crates`; check them after a crate2nix upgrade).
+# graph with the dev-dependencies from `internal.buildCrateInGraph` or
+# `internal.builtRustCratesWithFeatures` (crate2nix's private API, as
+# `cargoNixCurrent` does with `internal.crates`; check them after a
+# crate2nix upgrade).
 #
 # `repository` remaps the source paths of every crate of the three graphs
 # (`file!()`, so panic locations, tracing's call sites and debug info).
@@ -253,14 +269,17 @@ let
       (the released crate2nix 0.15.0, nixpkgs', writes it so). Regenerate it with a crate2nix whose
       Cargo.nix takes the argument, or pass featureUnification = "package".'';
     lib.optionalAttrs takesUnification { featureUnification = unification; };
-  cargoNix = cargoNixFunction (
-    {
-      inherit pkgs;
-      defaultCrateOverrides = buildOverrides;
-    }
-    // unificationArgs
-    // lib.optionalAttrs timeRustc { inherit buildRustCrateForPkgs; }
-  );
+  importCargoNix =
+    overrides:
+    cargoNixFunction (
+      {
+        inherit pkgs;
+        defaultCrateOverrides = overrides;
+      }
+      // unificationArgs
+      // lib.optionalAttrs timeRustc { inherit buildRustCrateForPkgs; }
+    );
+  cargoNix = importCargoNix buildOverrides;
   inherit (cargoNix) workspaceMembers;
   memberNames = lib.attrNames workspaceMembers;
   member =
@@ -307,6 +326,18 @@ let
   testBuildRustCrate =
     p: (buildRustCrateForPkgs p).override { defaultCrateOverrides = testOverrides; };
 
+  # Cargo.nix with the test overrides as its defaults: crate2nix shares
+  # the crates of its members' test builds between them
+  # (`internal.workspaceBuiltRustCrates.test`, built with
+  # testBuildRustCrate) where the features are unified for the workspace.
+  # This second import resolves the features again and instantiates the
+  # crates of its graphs once more: once per graph, not per member.
+  testCargoNix = importCargoNix testOverrides;
+  sharedTestGraph =
+    unification == "workspace"
+    && cargoNix.internal ? workspaceBuiltRustCrates
+    && cargoNix.internal ? buildCrateInGraph;
+
   members = lib.mapAttrs (_: m: m.build) workspaceMembers;
 
   test =
@@ -317,11 +348,19 @@ let
     }:
     let
       run =
-        ((member name).build.override {
-          runTests = true;
-          testInputs = inputs;
-          crateOverrides = testOverrides;
-        }).test;
+        (
+          if sharedTestGraph then
+            (testCargoNix.workspaceMembers.${name} or (member name)).build.override {
+              runTests = true;
+              testInputs = inputs;
+            }
+          else
+            (member name).build.override {
+              runTests = true;
+              testInputs = inputs;
+              crateOverrides = testOverrides;
+            }
+        ).test;
     in
     if env == { } then
       run
@@ -371,24 +410,38 @@ let
             "-C opt-level=0"
           ];
         };
-    in
-    (cargoNix.internal.builtRustCratesWithFeatures {
-      inherit packageId;
-      features = [ "default" ];
-      runTests = true;
       # lintAttrs' `rust` first, so that timeRustc times it.
       buildRustCrateForPkgsFunc = p: withCrateAttrs lintAttrs (testBuildRustCrate p);
-    }).crates.${packageId}.overrideAttrs
-      (old: {
-        # Works around nixpkgs' build-crate.nix, which compiles the binaries
-        # (with `buildTests`, their unit tests) in subshells of make, which
-        # see only exported variables, and does not export its
-        # RUSTC_DRIVER: they would compile with rustc. Its assignment after
-        # preBuild keeps the export. On the derivation, so that an override
-        # of preBuild in `crateOverrides` keeps it. Remove once nixpkgs
-        # exports RUSTC_DRIVER.
-        preBuild = (old.preBuild or "") + "\nexport RUSTC_DRIVER\n";
-      });
+      inherit (testCargoNix.internal) buildCrateInGraph;
+      crate =
+        if sharedTestGraph then
+          # The member with its dev-dependencies, on the shared graph.
+          buildCrateInGraph (
+            {
+              graph = testCargoNix.internal.workspaceBuiltRustCrates.test;
+              inherit packageId buildRustCrateForPkgsFunc;
+              withDevDependencies = true;
+            }
+            # Where the graph does not carry its pkgs.
+            // lib.optionalAttrs (builtins.functionArgs buildCrateInGraph ? pkgs) { inherit pkgs; }
+          )
+        else
+          (cargoNix.internal.builtRustCratesWithFeatures {
+            inherit packageId buildRustCrateForPkgsFunc;
+            features = [ "default" ];
+            runTests = true;
+          }).crates.${packageId};
+    in
+    crate.overrideAttrs (old: {
+      # Works around nixpkgs' build-crate.nix, which compiles the binaries
+      # (with `buildTests`, their unit tests) in subshells of make, which
+      # see only exported variables, and does not export its
+      # RUSTC_DRIVER: they would compile with rustc. Its assignment after
+      # preBuild keeps the export. On the derivation, so that an override
+      # of preBuild in `crateOverrides` keeps it. Remove once nixpkgs
+      # exports RUSTC_DRIVER.
+      preBuild = (old.preBuild or "") + "\nexport RUSTC_DRIVER\n";
+    });
 
   # The hashes of the git dependencies, for vendoring them (`lint`): from
   # crate2nix's crate-hashes.json, named `<name>-<version>` as

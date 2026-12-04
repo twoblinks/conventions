@@ -290,6 +290,13 @@ different features builds twice, and so does every crate above it.
   a normal dependency also enables it). A dependency whose features, and
   whose dependencies' features, the dev-dependencies do not change is the
   package's derivation.
+- Evaluation instantiates the crates of the tests once for all members,
+  not once per member: the tests of every member build on one shared
+  graph of crate derivations, and each member's clippy derivation is
+  that member added to it (crate2nix's
+  `internal.workspaceBuiltRustCrates` and `internal.buildCrateInGraph`).
+  With "package", or a Cargo.nix without those functions, each member's
+  tests and clippy evaluate a graph of their own.
 - Every member's binary is compiled against the union of what the
   members enable. Features that change behaviour, not only add code,
   then reach members that did not ask for them: two rustls crypto
