@@ -36,8 +36,9 @@ in the project's inventory with how it is rotated.
 
 - age 1.3 or later: hybrid recipients `age1pq1…`, identities
   `AGE-SECRET-KEY-PQ-1…`; `age-keygen -pq` (the default from age 1.4).
-- A file cannot have post-quantum and X25519 recipients at once: move all
-  recipients of a file together.
+- age will not mix post-quantum and X25519 recipients in one encryption.
+  sops would, but any X25519 recipient left in a file exposes its data
+  key: move all recipients of a file together.
 - sops 3.12 or later reads hybrid identities. Check every reader too
   (sops-nix, Flux, libraries such as the Rust `age` crate).
 - `sops updatekeys` only re-encrypts the file's data key to the new
@@ -60,8 +61,8 @@ in the project's inventory with how it is rotated.
   default.
 - Certificates from a public CA: leaf keys P-384 or RSA 3072 (NixOS
   `security.acme.defaults.keyType = "ec384"`, cert-manager
-  `privateKey: { algorithm: ECDSA, size: 384 }`), since the leaf key is a
-  256-bit curve otherwise and browsers are moving off P-256.
+  `privateKey: { algorithm: ECDSA, size: 384 }`): their defaults are
+  P-256 (NixOS) and RSA 2048 (cert-manager).
 - Private PKI: ML-DSA where every client verifies it (rustls 0.23.44 or
   later with aws-lc-rs), else P-384.
 
@@ -85,8 +86,9 @@ in the project's inventory with how it is rotated.
 - ML-DSA in JOSE: RFC 9964 (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, key
   type `AKP`). Use it only where every verifier accepts it.
 - Otherwise ES384, or RS256/RS384 with an RSA key of at least 3072 bits.
-- Kubernetes service account and OIDC validation accepts ES256/384/512,
-  RS256 and PS*, not EdDSA.
+- Kubernetes: OIDC tokens may be RS256/384/512, ES256/384/512 or
+  PS256/384/512; service account key files allow RS256 for RSA keys and
+  ES256/384/512 for EC keys. Neither accepts EdDSA.
 - Rust `jsonwebtoken` has ES384 and RS*/PS*, no ML-DSA.
 - Publish a new key in the JWKS before signing with it.
 
@@ -98,4 +100,5 @@ in the project's inventory with how it is rotated.
 - Tailscale 1.106 or later adds ML-KEM-768 to the peer-to-peer handshake
   when both peers have it. A self-hosted control server must pass each
   peer's capability version on; check its release notes. Still classical:
-  the control connection, its lock signatures and `tailscale cert`.
+  the control connection, the signatures of Tailscale's lock feature (node
+  key signing) and `tailscale cert`.
