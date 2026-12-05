@@ -22,6 +22,11 @@
 # outside the shell the wrappers compute the same. `dir` is for a shell that
 # carries another project's commands (a monorepo's root shell with
 # `dir = "app"`).
+#
+# The flake output `commandInstallables.<system>.<name> = { flake; attr; }`
+# names each `installable` command's output, for CI to build for each system
+# (such as a monorepo's root flake that collects them): `flake` the flake's
+# directory relative to the repository's root, `attr` the attribute.
 {
   core,
   module,
@@ -37,7 +42,26 @@ in
     core
     completions
   ];
+  config.transposition.commandInstallables = { };
   options.perSystem = flake-parts-lib.mkPerSystemOption {
+    options.commandInstallables = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            flake = mkOption {
+              type = types.str;
+              description = "The flake's directory, relative to the repository's root.";
+            };
+            attr = mkOption {
+              type = types.str;
+              description = "The attribute that `nix run` runs.";
+            };
+          };
+        }
+      );
+      default = { };
+      description = "The flake outputs that the commands with `installable` run (set by the module).";
+    };
     options.conventions.commands = mkOption {
       type = types.attrsOf (
         types.submodule {
@@ -96,11 +120,28 @@ in
       config,
       pkgs,
       moduleCheck,
+      moduleFlake,
+      system,
       ...
     }:
     let
       inherit (config.conventions) commands projectPath;
       quote = lib.escapeShellArg;
+      # An installable's flake directory (relative to the project's) and
+      # attribute.
+      parseInstallable =
+        name: cmd:
+        let
+          parts = lib.splitString "#" cmd.installable;
+          attr = lib.last parts;
+        in
+        assert lib.assertMsg (
+          lib.length parts == 2 && attr != ""
+        ) "conventions.commands.${name}: `installable` is `#<attr>` or `<dir>#<attr>`";
+        {
+          flakeDir = lib.head parts;
+          inherit attr;
+        };
       wrapper =
         name: cmd:
         assert lib.assertMsg (
@@ -113,9 +154,6 @@ in
           text =
             let
               project = if cmd.dir == "." then "$root" else "$root/${cmd.dir}";
-              flake = lib.splitString "#" cmd.installable;
-              flakeDir = lib.head flake;
-              attr = lib.last flake;
               # An argument with `@project@`: double-quoted, the placeholder
               # expanded by the shell; the others as they are.
               arg =
@@ -128,9 +166,9 @@ in
                 if cmd.script != null then
                   ''"${project}/${cmd.script}"''
                 else
-                  assert lib.assertMsg (
-                    lib.length flake == 2 && attr != ""
-                  ) "conventions.commands.${name}: `installable` is `#<attr>` or `<dir>#<attr>`";
+                  let
+                    inherit (parseInstallable name cmd) flakeDir attr;
+                  in
                   # No dirty-tree warning: a jj workspace nearly always is.
                   ''nix run --option warn-dirty false "${project}${
                     lib.optionalString (flakeDir != "") "/${flakeDir}"
@@ -151,13 +189,129 @@ in
               ]
               (builtins.readFile ./commands/wrapper.sh);
         };
+      # A relative path without `.`, `..` and empty parts.
+      normalize =
+        path:
+        lib.concatStringsSep "/" (
+          lib.foldl' (
+            parts: part:
+            if part == "" || part == "." then
+              parts
+            else if part == ".." then
+              assert lib.assertMsg (parts != [ ]) "conventions.commands: `${path}` leaves the repository";
+              lib.init parts
+            else
+              parts ++ [ part ]
+          ) [ ] (lib.splitString "/" path)
+        );
+      installableOf =
+        name: cmd:
+        let
+          inherit (parseInstallable name cmd) flakeDir attr;
+        in
+        {
+          flake = normalize "${projectPath}/${cmd.dir}/${flakeDir}";
+          inherit attr;
+        };
     in
     {
+      commandInstallables = lib.mapAttrs installableOf (
+        lib.filterAttrs (_: cmd: cmd.installable != null) commands
+      );
       devshell.packages = lib.mapAttrsToList wrapper commands;
       devshell.commands = lib.mapAttrs (_: cmd: cmd.help) commands;
       conventions.completions.files = lib.mapAttrs (_: cmd: cmd.completion) (
         lib.filterAttrs (_: cmd: cmd.completion != null) commands
       );
+      # The installables, by the repository's root: `dir` and the flake's
+      # directory after the project's path, normalized; an installable
+      # without `#` or one that leaves the repository fails.
+      checks.module-commands-installables =
+        let
+          installables =
+            projectPath: commands:
+            (moduleFlake {
+              name = "commands-installables";
+              modules = [
+                module
+                {
+                  perSystem.conventions = { inherit projectPath commands; };
+                }
+              ];
+            }).commandInstallables.${system};
+          fails = value: !(builtins.tryEval (builtins.deepSeq value value)).success;
+          cases = [
+            {
+              got = installables "apps/project" {
+                script.script = "hello.sh";
+                script.help = "not built";
+                own.installable = "nix#thing";
+                own.help = "of the project's nix/";
+                other.installable = "#tool";
+                other.dir = "../other";
+                other.help = "of another project";
+              };
+              want = {
+                own = {
+                  flake = "apps/project/nix";
+                  attr = "thing";
+                };
+                other = {
+                  flake = "apps/other";
+                  attr = "tool";
+                };
+              };
+            }
+            {
+              # A leading `./`, `dir = ".."`.
+              got = installables "./apps/project" {
+                up.installable = "#a";
+                up.dir = "..";
+                up.help = "of the parent";
+              };
+              want.up = {
+                flake = "apps";
+                attr = "a";
+              };
+            }
+            {
+              # The project is the repository.
+              got = installables "" {
+                root.installable = "#b";
+                root.help = "of the root flake";
+                sub.installable = "nix#c";
+                sub.help = "of nix/";
+              };
+              want = {
+                root = {
+                  flake = "";
+                  attr = "b";
+                };
+                sub = {
+                  flake = "nix";
+                  attr = "c";
+                };
+              };
+            }
+          ];
+        in
+        assert lib.all (
+          c: lib.assertMsg (c.got == c.want) "commandInstallables: ${builtins.toJSON c.got}"
+        ) cases;
+        assert lib.assertMsg (fails (
+          installables "" {
+            bad.installable = "nix";
+            bad.help = "no attribute";
+          }
+        )) "commandInstallables: an installable without `#` evaluated";
+        assert lib.assertMsg (fails (
+          installables "" {
+            out.installable = "#x";
+            out.dir = "..";
+            out.help = "outside";
+          }
+        )) "commandInstallables: an installable outside the repository evaluated";
+        pkgs.runCommand "module-check-commands-installables" { } "touch $out";
       checks.module-commands = moduleCheck {
         name = "commands";
         modules = [
