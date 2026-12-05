@@ -39,7 +39,11 @@ buildRustCrate gives build scripts fewer `CARGO_CFG_*` variables than
 cargo (no atomics, no target features; export them in `preConfigure`
 from `rustc --print cfg --target <target>`), and tells them the target is
 `unix` (`CARGO_CFG_TARGET_FAMILY`, `CARGO_CFG_UNIX`) after
-`preConfigure`, where it cannot be corrected.
+`preConfigure`, where it cannot be corrected. The missing atomics matter
+for the host's builds too: Cargo.nix picks dependencies under
+`cfg(target_has_atomic = ...)` like cargo, so a build script that reads
+`CARGO_CFG_TARGET_HAS_ATOMIC` (wgpu's) must get it, or it takes code for
+a dependency that Cargo.nix left out.
 
 ## Linker
 
@@ -317,9 +321,8 @@ different features builds twice, and so does every crate above it.
   normal,build,dev` for the tests'. With resolver 2 and 3, cargo tree
   lists a crate twice where it is built for the target and the build
   platform with different features, as crate2nix's `host` and `target`
-  sets do. crate2nix's lists also hold `default` where it was asked for,
-  also for crates that define no such feature, `dep:x`, `x/y` and the
-  bare names of enabled optional dependencies, which cargo tree does not
+  sets do. crate2nix's lists also hold `dep:x`, `x/y` and the bare
+  names of enabled optional dependencies, which cargo tree does not
   print; cargo tree's `{f}` lists an optional dependency's implicit
   feature where the crate does not use `dep:`. Cargo.nix's
   `resolvedDefaultFeatures` is cargo's resolution with the
