@@ -37,10 +37,10 @@
         "rust-analyzer-src": []
       },
       "locked": {
-        "lastModified": 1796280232,
-        "narHash": "sha256-rghpZoX1QzyTLvqeTvpV+Jd/3SrFhipPjMGkPeqfRlI=",
+        "lastModified": 1796484281,
+        "narHash": "sha256-LkrxyGSBiEPMoyyZInspgR3rn3ERvQ/lyUzAog47bxw=",
         "ref": "refs/heads/main",
-        "rev": "188b3e721ce8385991be5e9f69f7f47b3ca4e8c2",
+        "rev": "d15e3153dbda6a8522483f696395d68618ff45a9",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/nix-community/fenix"
@@ -84,10 +84,10 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1796329380,
-        "narHash": "sha256-1EucZyuO+EhI1OxoDvDJxL9dv7p+XvJdpcUV91kf5D8=",
+        "lastModified": 1796539101,
+        "narHash": "sha256-GdbvJgIiMohnFfsPAjgdZemY50qJgypTSupd6pDVfns=",
         "ref": "refs/heads/main",
-        "rev": "6a857f7c6d24407ac519eb96cbce9e198db4894b",
+        "rev": "08b7e31f36a9e1edbbe03075e53bf384193cb41d",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/numtide/llm-agents.nix"
@@ -113,10 +113,10 @@
     },
     "nixpkgs-stable": {
       "locked": {
-        "lastModified": 1796214477,
-        "narHash": "sha256-3bA0YD6HvigPzB3zsjIM2Q7KxflxFDV/+CqQG3n7F08=",
+        "lastModified": 1796369363,
+        "narHash": "sha256-ZFSdGT2a6iMRkmZY7tVc6Tuxuh2+udijk/COzwU+9Uo=",
         "ref": "nixos-26.05",
-        "rev": "02c2b5b48355961ddce5bb2b7d5dd1a56449ed65",
+        "rev": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/NixOS/nixpkgs"
