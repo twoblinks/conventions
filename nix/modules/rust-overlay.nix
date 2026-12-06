@@ -21,11 +21,18 @@
 #   changes build-rust-crate or lib/systems/rustc-target-env.nix rebuilds
 #   them all, and one that no longer fits the older nixpkgs fails their
 #   evaluation (check rust-crate2nix-stable).
+# - pkgs.buildRustCrateForProfiles: the same buildRustCrate (toolchain,
+#   clippy, docs-free sources of local crates) without the settings above:
+#   no rustLocalCrateSettings and no `-C embed-bitcode=no` of its own. For
+#   a Cargo.nix that passes the flags of Cargo's profiles
+#   (crate2nixWorkspace's `applyCargoProfiles`, on for a workspace whose
+#   Cargo.toml has a `[profile.release]`).
 # - pkgs.crate2nixWorkspace { root; ... }: a workspace from its committed
 #   Cargo.nix: the members' packages, each member's tests and clippy, the
 #   lint, and the check that Cargo.nix is current
 #   (flake-modules/crate2nix-workspace.nix). flakeModules.rust builds with it.
-# - pkgs.crate2nixMembers src: its `members`, `{ <member> = package; }`.
+# - pkgs.crate2nixMembers src (or `{ root; applyCargoProfiles ? null; }`):
+#   its `members`, `{ <member> = package; }`.
 # - pkgs.rustToolchainPlatform: rustPlatform (buildRustPackage) with it, for
 #   Rust packages we build ourselves with cargo. Its cargoSetupHook brings
 #   pkgs.rustBuildDirHook.
@@ -96,6 +103,13 @@ let
         buildRustCrate (withBitcode // lib.optionalAttrs (isLocal crate) (localAttrs settings withBitcode));
       override = overrideArgs: withSettings args (buildRustCrate.override overrideArgs);
     };
+  # buildRustCrate with the docs-free source of local crates alone.
+  withDocsFreeSources = buildRustCrate: {
+    __functor =
+      _: crate:
+      buildRustCrate (crate // lib.optionalAttrs (isLocal crate) { src = withoutDocs crate.src; });
+    override = overrideArgs: withDocsFreeSources (buildRustCrate.override overrideArgs);
+  };
   # nixpkgs' buildRustCrate unless it lacks clippy-driver (`useClippy`,
   # nixpkgs 26.11): then the build-rust-crate of the `nixpkgs` input, called
   # with the given nixpkgs' packages as pkgs/top-level/all-packages.nix does
@@ -148,6 +162,15 @@ let
         hostPlatform = host;
         buildPlatform = if buildPlatform == hostPlatform then host else buildPlatform;
       };
+  # buildRustCrate with the overlay's toolchains, before its settings.
+  toolchainBuildRustCrate =
+    final: prev:
+    (buildRustCrateWithClippy final prev).override {
+      rustc = final.rustToolchain;
+      cargo = final.rustToolchain;
+      # clippy-driver for `useClippy`, with the toolchain's sysroot.
+      clippy = final.rustLintToolchain;
+    };
   toolchain =
     final: components:
     final.callPackage ../flake-modules/rust-toolchain.nix {
@@ -187,20 +210,13 @@ in
     # `rustLocalCrateSettings.lto` and off without. Set it to true where a
     # crate asks for LTO by itself (`-C lto` in its `extraRustcOpts`).
     rustEmbedBitcode = final.rustLocalCrateSettings.lto != null;
-    buildRustCrate =
-      withSettings
-        {
-          settings = final.rustLocalCrateSettings;
-          embedBitcode = final.rustEmbedBitcode;
-        }
-        (
-          (buildRustCrateWithClippy final prev).override {
-            rustc = final.rustToolchain;
-            cargo = final.rustToolchain;
-            # clippy-driver for `useClippy`, with the toolchain's sysroot.
-            clippy = final.rustLintToolchain;
-          }
-        );
+    buildRustCrate = withSettings {
+      settings = final.rustLocalCrateSettings;
+      embedBitcode = final.rustEmbedBitcode;
+    } (toolchainBuildRustCrate final prev);
+    # Codegen units, opt-level, LTO and bitcode come from the profile that
+    # Cargo.nix applies; buildRustCrate's own defaults stay below them.
+    buildRustCrateForProfiles = withDocsFreeSources (toolchainBuildRustCrate final prev);
     rustBuildDirHook = final.makeSetupHook { name = "rust-build-dir-hook"; } ./rust-build-dir-hook.sh;
     rustToolchainPlatform =
       (final.makeRustPlatform {
@@ -220,8 +236,26 @@ in
       inherit lib;
     };
     # { <member> = derivation; } of the crate2nix workspace at `src` (a path
-    # or store path with Cargo.nix).
-    crate2nixMembers = src: (final.crate2nixWorkspace { root = src; }).members;
+    # or store path with Cargo.nix), with Cargo's release profile when its
+    # Cargo.toml has one (crate2nixWorkspace's `applyCargoProfiles`).
+    # `{ root; applyCargoProfiles ? null; }` in place of `src` passes the
+    # option on.
+    crate2nixMembers =
+      arg:
+      let
+        args =
+          {
+            root,
+            applyCargoProfiles ? null,
+          }:
+          {
+            inherit root applyCargoProfiles;
+          };
+        # A source may be an attribute set too (lib.cleanSourceWith, a
+        # derivation); those have `outPath`.
+        isArgs = builtins.isAttrs arg && !(arg ? outPath);
+      in
+      (final.crate2nixWorkspace (if isArgs then args arg else { root = arg; })).members;
   };
 
   config.perSystem =
@@ -498,6 +532,104 @@ in
       stableFixture = stablePkgs.crate2nixWorkspace { root = ../checks/rust-workspace; };
       stableClippy = stableFixture.clippy "hello";
       stableRepository = (stablePkgs.crate2nixWorkspace repositoryArgs).members.hello;
+
+      # ../checks/rust-profiles with Cargo's profiles: `app` (a binary with
+      # a build script), the proc macro `answer` and the dependency `dep`.
+      # On without `applyCargoProfiles`: its Cargo.toml has a
+      # `[profile.release]`.
+      profiles = rustPkgs.crate2nixWorkspace { root = ../checks/rust-profiles; };
+      profilesApp = profiles.members.app;
+      # Forced off, and on with rustc timed.
+      profilesOff = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-profiles;
+        applyCargoProfiles = false;
+      };
+      profilesTimed = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-profiles;
+        timeRustc = true;
+      };
+      # A cross build, to x86_64-linux on aarch64-linux, else to
+      # aarch64-linux: the app for the target, the proc macro for the build
+      # platform, both with the profile's flags.
+      crossTarget =
+        if pkgs.stdenv.buildPlatform.system == "aarch64-linux" then
+          {
+            pkgs = rustPkgs.pkgsCross.gnu64;
+            rust = "x86_64-unknown-linux-gnu";
+          }
+        else
+          {
+            pkgs = rustPkgs.pkgsCross.aarch64-multiplatform;
+            rust = "aarch64-unknown-linux-gnu";
+          };
+      profilesCross = (crossTarget.pkgs.extend inputs.self.overlays.rust).extend (
+        _: _: { rustTargets = [ crossTarget.rust ]; }
+      );
+      profilesCrossApp =
+        (profilesCross.crate2nixWorkspace { root = ../checks/rust-profiles; }).members.app;
+      # A Cargo.nix without the argument fails evaluation with the
+      # profile, and evaluates without it (forced off, or by default
+      # without a Cargo.toml, so without `cargo-profile`).
+      withoutArgument =
+        applyCargoProfiles:
+        rustPkgs.crate2nixWorkspace {
+          root = ../checks/rust-cargo-nix-without-profiles;
+          inherit applyCargoProfiles;
+        };
+      profilesWithoutArgument = builtins.tryEval (withoutArgument true).members;
+      offWithoutArgument = builtins.tryEval (withoutArgument false).members;
+      defaultWithoutArgument = builtins.tryEval (lib.attrNames ((withoutArgument null).checks { }));
+      # crate2nixMembers, with the profile by default and forced off.
+      membersDefault = rustPkgs.crate2nixMembers ../checks/rust-profiles;
+      membersOff = rustPkgs.crate2nixMembers {
+        root = ../checks/rust-profiles;
+        applyCargoProfiles = false;
+      };
+      # With the overlay's settings for LTO and opt-level 1, which must
+      # not reach it.
+      profilesOverlaySettings =
+        (ltoPkgs.extend (
+          _: prev: {
+            rustLocalCrateSettings = prev.rustLocalCrateSettings // {
+              optLevel = 1;
+            };
+          }
+        )).crate2nixWorkspace
+          {
+            root = ../checks/rust-profiles;
+            applyCargoProfiles = true;
+          };
+      standardProfile = import ../lib/cargo-release-profile.nix;
+      # `cargo-profile` of a Cargo.toml with another opt-level and LTO and
+      # without codegen-units, of a Cargo.nix generated without the
+      # profile (rust-workspace's), and of one generated before a
+      # `build-override` was added.
+      wrongProfile =
+        pkgs.testers.testBuildFailure
+          (rustPkgs.crate2nixWorkspace {
+            root = ../checks/rust-profiles;
+            applyCargoProfiles = true;
+            releaseProfile = removeAttrs standardProfile [ "codegen-units" ] // {
+              opt-level = 2;
+              lto = "thin";
+              panic = "abort";
+            };
+          }).cargoProfileStandard;
+      staleProfile =
+        pkgs.testers.testBuildFailure
+          (rustPkgs.crate2nixWorkspace {
+            root = ../checks/rust-workspace;
+            applyCargoProfiles = true;
+            releaseProfile = standardProfile;
+          }).cargoProfileStandard;
+      staleOverride =
+        pkgs.testers.testBuildFailure
+          (rustPkgs.crate2nixWorkspace {
+            root = ../checks/rust-profiles;
+            releaseProfile = standardProfile // {
+              build-override.opt-level = 0;
+            };
+          }).cargoProfileStandard;
     in
     {
       # The binaries start without LD_LIBRARY_PATH: on Linux, RUNPATH names
@@ -792,6 +924,103 @@ in
           grep -F 'the local crate greet builds in' ${deepSource.out}/testBuildFailure.log
           : ${repositoryFixture.test "hello" { }}
           : ${repositoryClippy}
+          touch $out
+        '';
+
+      # crate2nixWorkspace's `applyCargoProfiles`, on by default for a
+      # Cargo.toml with `[profile.release]`: `cargo-profile` among the
+      # checks; every crate, the dependency, the proc macro and the build
+      # script too, gets the standard profile's flags with cargo's 16
+      # codegen units and `-C embed-bitcode=no`, and none of the overlay's
+      # settings (LTO, opt-level); the local crates' sources lose their
+      # Markdown; the program and its build script have overflow checks;
+      # tests and clippy build; false forces it off, and rust-workspace
+      # (no `[profile.release]`) stays off; it combines with timeRustc and
+      # a cross build; a Cargo.nix without the argument fails evaluation;
+      # `cargo-profile` passes, and fails naming the keys of a wrong
+      # Cargo.toml, a Cargo.nix generated without the profile, or a stale
+      # Cargo.nix.
+      checks.rust-crate2nix-profiles =
+        let
+          flags = "-C opt-level=3 -C debuginfo=0 -C debug-assertions=off -C overflow-checks=on";
+          profiled =
+            drv:
+            has "-C codegen-units=16" drv
+            && has flags drv
+            && has "-C embed-bitcode=no" drv
+            && !has "-C strip" drv;
+        in
+        assert lib.assertMsg (
+          lib.attrNames (profiles.checks { }) == [
+            "cargo-nix"
+            "cargo-profile"
+            "crate-answer"
+            "crate-answer-clippy"
+            "crate-answer-test"
+            "crate-app"
+            "crate-app-clippy"
+            "crate-app-test"
+          ]
+        ) "crate2nixWorkspace: with applyCargoProfiles, the checks are named differently";
+        assert lib.assertMsg (
+          profiled profilesApp
+          && profiled (depOf "dep" profilesApp)
+          && profiled (depOf "answer" profilesApp)
+          && lib.hasInfix "--crate-type bin -C opt-level=3 -C codegen-units=16 ${flags} -C codegen-units=16 -C embed-bitcode=no" profilesApp.configurePhase
+        ) "crate2nixWorkspace: with applyCargoProfiles, a crate misses the profile's flags";
+        assert lib.assertMsg (
+          !has "-C lto" profilesOverlaySettings.members.app
+          && !has "-C opt-level=1" profilesOverlaySettings.members.app
+          && profilesOverlaySettings.members.app.drvPath == profilesApp.drvPath
+        ) "crate2nixWorkspace: with applyCargoProfiles, the overlay's settings apply";
+        assert lib.assertMsg
+          (
+            !(profilesOff.checks { } ? cargo-profile)
+            && !has "-C overflow-checks=on" profilesOff.members.app
+            && !(untimed.checks { } ? cargo-profile)
+          )
+          "crate2nixWorkspace: applyCargoProfiles = false, or a Cargo.toml without [profile.release], applies the profile";
+        assert lib.assertMsg (
+          timedRust profilesTimed.members.app != null && profiled profilesTimed.members.app
+        ) "crate2nixWorkspace: timeRustc with the profile loses one of them";
+        assert lib.assertMsg (
+          has "--target ${crossTarget.rust}" profilesCrossApp
+          && profiled profilesCrossApp
+          && !has "--target" (depOf "answer" profilesCrossApp)
+          && profiled (depOf "answer" profilesCrossApp)
+        ) "crate2nixWorkspace: a cross build with the profile misses its flags or targets";
+        assert lib.assertMsg
+          (
+            !profilesWithoutArgument.success
+            && offWithoutArgument.success
+            && defaultWithoutArgument.value or null == [ "cargo-nix" ]
+          )
+          "crate2nixWorkspace: a Cargo.nix without the argument evaluates with the profile, or fails without it";
+        assert lib.assertMsg (
+          membersDefault.app.drvPath == profilesApp.drvPath
+          && membersOff.app.drvPath == profilesOff.members.app.drvPath
+        ) "crate2nixMembers: the profile does not follow Cargo.toml or applyCargoProfiles";
+        pkgs.runCommand "rust-crate2nix-profiles" { } ''
+          [ -e ${../checks/rust-profiles/crates/app/README.md} ]
+          [ ! -e ${profilesApp.src}/README.md ]
+          [ "$(${profilesApp}/bin/app)" = "hello 42
+          build script overflow checks true" ]
+          if ${profilesApp}/bin/app overflow 2> err; then exit 1; fi
+          grep -F 'attempt to add with overflow' err
+          : ${profiles.test "app" { }} ${profiles.clippy "app"} ${profiles.cargoProfileStandard}
+          log=${wrongProfile}/testBuildFailure.log
+          grep -F 'Cargo.toml: codegen-units = unset, expected 16' $log
+          grep -F 'Cargo.toml: lto = "thin", expected false' $log
+          grep -F 'Cargo.toml: opt-level = 2, expected 3' $log
+          [ "$(grep -c 'Cargo\.\(toml\|nix\): ' $log)" = 3 ]
+          grep -F 'Cargo.nix is stale: run `crate2nix generate`' $log
+          log=${staleProfile}/testBuildFailure.log
+          grep -F 'Cargo.nix: overflow-checks = unset, expected true' $log
+          grep -F 'Cargo.nix is stale' $log
+          if grep -F 'Cargo.toml: ' $log; then exit 1; fi
+          log=${staleOverride}/testBuildFailure.log
+          grep -F 'Cargo.nix is stale' $log
+          if grep 'Cargo\.\(toml\|nix\): ' $log; then exit 1; fi
           touch $out
         '';
 

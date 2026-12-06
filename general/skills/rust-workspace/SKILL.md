@@ -38,3 +38,38 @@ when `Cargo.nix` lags behind `Cargo.lock`. The members' builds share their
 dependencies, whose features are resolved for all members together, as
 `cargo build` at the workspace root does (skill `rust-build`, "Features"). Advisories
 need the network; CI checks them separately.
+
+## Release profile
+
+The standard `[profile.release]` of the root `Cargo.toml`, with which
+crate2nix builds nearly as `cargo build --release` does: build scripts and
+proc macros compile at opt-level 3 in the Nix build, at opt-level 0 with cargo
+(`nix/lib/cargo-release-profile.nix` of the conventions flake holds it,
+also as its `lib.cargoReleaseProfile`):
+
+```toml
+[profile.release]
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = true
+lto = false
+codegen-units = 16
+strip = "none"
+```
+
+- `overflow-checks = true`: arithmetic overflow panics in release builds
+  too (cargo's default is off).
+- `lto = false` and `codegen-units = 16`: cargo's defaults, for the
+  dependencies too (ThinLTO within each crate, none across crates).
+- `strip = "none"`: nixpkgs' stdenv strips the binaries.
+
+To build the crate2nix packages, tests and clippy with it, add it to
+`Cargo.toml` and run `crate2nix generate`: a `[profile.release]` table
+turns it on (`applyCargoProfiles` of `pkgs.crate2nixWorkspace` and
+`conventions.rust.workspace` forces it on or off). The check
+`cargo-profile` then fails when the profile of `Cargo.toml` or `Cargo.nix`
+does not have these exact values (`debug = 0` fails, too), or when
+`Cargo.nix` was generated from another `[profile.release]`; other keys
+and other profiles may exist. What changes in the build: skill
+`rust-build`, "Release profile (`applyCargoProfiles`)".

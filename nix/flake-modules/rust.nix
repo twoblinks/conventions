@@ -12,7 +12,10 @@
 # dependencies resolved for all members together where Cargo.nix allows
 # it (`workspace.featureUnification`). With
 # `workspace.repository`, their `file!()` paths are relative to the
-# repository (crate2nixWorkspace's `repository`).
+# repository (crate2nixWorkspace's `repository`). When the root Cargo.toml
+# has a `[profile.release]` (or with `workspace.applyCargoProfiles =
+# true`), they build with it, which must be the standard, and get the
+# check `cargo-profile` (crate2nixWorkspace's `applyCargoProfiles`).
 {
   core,
   module,
@@ -159,6 +162,11 @@ in
             description = "How the crate2nix builds resolve the features of the dependencies: \"workspace\" for all members together (as `cargo build` at the workspace root), so that the packages share one derivation of each dependency and the tests and clippy a second one; \"package\" for each member on its own; null for \"workspace\" where Cargo.nix takes the argument and \"package\" otherwise (pkgs.crate2nixWorkspace's `featureUnification`, skill `rust-build`).";
           };
           timeRustc = lib.mkEnableOption "an `@tb-rustc` line in the build log for every rustc call of the crate2nix packages, tests and clippy (pkgs.crate2nixWorkspace's `timeRustc`; skill `rust-build`)";
+          applyCargoProfiles = lib.mkOption {
+            type = lib.types.nullOr lib.types.bool;
+            default = null;
+            description = "Whether the crate2nix packages, tests and clippy build with the root Cargo.toml's `[profile.release]`, which must be the standard, with the check `cargo-profile`; null: when Cargo.toml has a `[profile.release]` table (pkgs.crate2nixWorkspace's `applyCargoProfiles`; skill `rust-workspace`, \"Release profile\").";
+          };
           cargoTest =
             lib.mkEnableOption "the `rust-test` check, `cargo test` of the whole workspace: the only check that runs doc tests"
             // {
@@ -223,6 +231,7 @@ in
           timeRustc
           repository
           featureUnification
+          applyCargoProfiles
           ;
       };
       crate2nixClippy = ws.crate2nix && ws.crate2nixClippy;

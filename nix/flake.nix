@@ -186,6 +186,34 @@
                   && cratePath null == null
                 ) "flakeModules.rust: workspace.repository does not reach crate2nixWorkspace";
                 pkgs.writeText "rust-module-repository" "";
+
+              # flakeModules.rust passes `workspace.applyCargoProfiles` on to
+              # crate2nixWorkspace: by default (null, the fixture's Cargo.toml
+              # has a `[profile.release]`) and with true, the fixture's checks
+              # have `cargo-profile` and its member the profile's overflow
+              # checks; with false, neither.
+              rust-module-cargo-profiles =
+                let
+                  checksWith =
+                    applyCargoProfiles:
+                    (moduleFlake {
+                      name = "rust-module-cargo-profiles";
+                      modules = [ flakeModules.rust ];
+                      config.perSystem.conventions = {
+                        src = ./checks/rust-profiles;
+                        rust.workspace = { inherit applyCargoProfiles; };
+                      };
+                    }).checks.${system};
+                  profiled =
+                    checks: checks ? cargo-profile && lib.hasInfix "-C overflow-checks=on" checks.crate-app.buildPhase;
+                in
+                assert lib.assertMsg (
+                  profiled (checksWith null)
+                  && profiled (checksWith true)
+                  && !(checksWith false ? cargo-profile)
+                  && !lib.hasInfix "-C overflow-checks=on" (checksWith false).crate-app.buildPhase
+                ) "flakeModules.rust: workspace.applyCargoProfiles does not reach crate2nixWorkspace";
+                pkgs.writeText "rust-module-cargo-profiles" "";
             }
             # The tests that run jj also with nixpkgs' jj, while it differs
             # (modules/jujutsu.nix). optionalAttrs, not mkIf: checks is

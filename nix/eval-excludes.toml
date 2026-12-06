@@ -7,4 +7,5 @@
 globs = [
   "../**/*.md",
   "!../tools/tofu-sops/README.md", # pyproject.toml's readme, in the package
+  "!checks/rust-profiles/crates/app/README.md", # read by the check that local crates' src leaves it out
 ]
