@@ -12,7 +12,9 @@ packages and checks, so a repository picks up changes with
 function of the host's `pkgs`, a project flake with sources of its own):
 `rustPkgs = pkgs.extend conventions.overlays.rust`, then
 `rustPkgs.crate2nixWorkspace { root = ./.; }` (below),
-`rustPkgs.crate2nixMembers ./.` for the packages alone, or
+`rustPkgs.crate2nixMembers ./.` for the packages alone (`{ root = ./.;
+applyCargoProfiles = false; }` keeps a build without Cargo's profiles,
+"Release profile" below), or
 `rustPkgs.rustToolchainPlatform.buildRustPackage { ... }`.
 
 ## Which rustc
@@ -67,7 +69,7 @@ stable only on `x86_64-unknown-linux-gnu`.
 ## crate2nix (`buildRustCrate`)
 
 `buildRustCrate` builds one derivation per crate and ignores Cargo's
-`[profile]`s:
+`[profile]`s (Cargo.nix applies them with `applyCargoProfiles`, below):
 
 - `release = true` (Cargo.nix's default): `-C opt-level=3`; `false`:
   `-C debuginfo=2` at opt-level 0.
@@ -81,8 +83,9 @@ stable only on `x86_64-unknown-linux-gnu`.
   out ("Bitcode in rlibs" below). There is no LTO at all (one codegen unit
   has no local ThinLTO either).
 
-The overlay's `buildRustCrate` builds with `pkgs.rustToolchain`, leaves the
-bitcode out of the rlibs (below) and applies
+Unless a workspace builds with Cargo's release profile ("Release profile
+(`applyCargoProfiles`)" below), the overlay's `buildRustCrate` builds with
+`pkgs.rustToolchain`, leaves the bitcode out of the rlibs (below) and applies
 `pkgs.rustLocalCrateSettings` to local crates, those whose `src` is not a
 derivation: the workspace and path dependencies (crate2nix writes
 `lib.cleanSourceWith`). Their sources lose their Markdown files, so a README
@@ -181,7 +184,8 @@ Per crate, through the arguments of `Cargo.nix`
 ## Workspaces (`pkgs.crate2nixWorkspace`)
 
 `pkgs.crate2nixWorkspace { root; crateOverrides; testCrateOverrides;
-lints; lockFile; timeRustc; repository; featureUnification; }` reads `root/Cargo.nix` (and `Cargo.toml`,
+lints; lockFile; timeRustc; repository; featureUnification;
+applyCargoProfiles; }` (and `releaseProfile`, for tests) reads `root/Cargo.nix` (and `Cargo.toml`,
 `Cargo.lock`) and returns:
 
 | Attribute | What |
@@ -191,7 +195,8 @@ lints; lockFile; timeRustc; repository; featureUnification; }` reads `root/Cargo
 | `test <member> { inputs ? [ ]; env ? { }; }` | The member's unit and integration tests, run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. |
 | `clippy <member>` | The member's lib, bins and tests compiled with clippy-driver, the `[workspace.lints]` of `Cargo.toml` (`lints`) and `-D warnings`, at `-C opt-level=0` (lints run before code generation, and nothing runs the output). |
 | `cargoNixCurrent` | Fails when `Cargo.nix` does not list the packages of `Cargo.lock`, by name and version. |
-| `checks { testInputs ? { }; tests ? true; clippy ? true; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member and `cargo-nix`. |
+| `cargoProfileStandard` | Fails when the release profile of `Cargo.toml` or `Cargo.nix` is not the standard, or `Cargo.nix` is stale ("Release profile" below). |
+| `checks { testInputs ? { }; tests ? true; clippy ? true; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member, `cargo-nix` and, when the release profile applies, `cargo-profile`. |
 | `lint { src; sourceRoot ? null; withClippy ? false; }` | `checks/rust-lint.nix`: rustfmt, cargo deny and, with `withClippy`, clippy with cargo; `pkgs.rustLintToolchain`. It vendors git dependencies with the hashes of crate2nix's `crate-hashes.json`. |
 
 Tests and clippy build the members with the packages' release settings
@@ -400,10 +405,61 @@ checks = ws.checks { testInputs.web = [ pkgs.cacert pkgs.postgresql ]; } // {
 With `flakeModules.rust`, the same through `conventions.rust.workspace`:
 `crateOverrides`, `testCrateOverrides`, `testInputs` (every test),
 `crateTestInputs.<member>`, `crate2nixTests`, `crate2nixClippy`,
-`timeRustc`, `featureUnification`, `repository` (the workspace is then read from
+`timeRustc`, `featureUnification`, `applyCargoProfiles`, `repository` (the workspace is then read from
 `root` + `conventions.projectPath`, which must be `conventions.src`'s
 files) and `cargoTest` (the cargo `rust-test` check; only it runs doc
 tests).
+
+### Release profile (`applyCargoProfiles`)
+
+When the workspace's root `Cargo.toml` has a `[profile.release]` table,
+`pkgs.crate2nixWorkspace` (and `crate2nixMembers`, `flakeModules.rust`)
+builds with it instead of the settings above, so that `cargo build
+--release` and the Nix build compile nearly the same way: build scripts
+and proc macros compile at opt-level 3 here, at opt-level 0 with cargo
+(below). To opt in, add the standard profile to `Cargo.toml` and run
+`crate2nix generate` (skill `rust-workspace`, "Release profile";
+`nix/lib/cargo-release-profile.nix` of the conventions flake, also its
+`lib.cargoReleaseProfile`). `applyCargoProfiles` (default null: decided
+by `Cargo.toml`) forces it on with true or off with false.
+
+A workspace that has a `[profile.release]` of its own switches to it, and
+its `cargo-profile` check fails unless the profile is the standard. To
+keep the build without profiles, pass `applyCargoProfiles = false`:
+to `pkgs.crate2nixWorkspace`, as `pkgs.crate2nixMembers { root;
+applyCargoProfiles = false; }` (in place of `crate2nixMembers src`), or
+with `flakeModules.rust` as `conventions.rust.workspace.applyCargoProfiles
+= false`.
+
+- It passes `applyCargoProfiles = true`, `cargoProfileDefaults = true` and
+  `cargoProfile = "release"` to `Cargo.nix` (crate2nix's "Cargo profiles"
+  documentation): crate2nix passes the flags cargo passes, with cargo's
+  defaults for what the profile leaves out. Evaluation fails for a
+  `Cargo.nix` without these arguments.
+- The crates build with `pkgs.buildRustCrateForProfiles`: the overlay's
+  toolchain, clippy-driver and the docs-free sources of local crates, but
+  no `rustLocalCrateSettings`, `rustEmbedBitcode` or `-C
+  embed-bitcode=no` of its own. Those overlay settings do not apply.
+- Every crate gets the profile's flags: `-C opt-level=3 -C debuginfo=0 -C
+  debug-assertions=off -C overflow-checks=on`, 16 codegen units and `-C
+  embed-bitcode=no` (no LTO). That includes the dependencies (16 codegen
+  units instead of one) and build scripts and proc macros: crate2nix does
+  not apply cargo's implicit `build-override` defaults, so they compile at
+  opt-level 3, where cargo uses opt-level 0. Overflow checks are on in
+  every crate, dependencies included: arithmetic overflow panics.
+- No `-C strip`: nixpkgs' stdenv strips the binaries.
+- The tests and clippy append their flags (`-C debug-assertions=on -C
+  overflow-checks=on`, clippy's `-C opt-level=0`) after the profile's, so
+  theirs win.
+- `checks` gains `cargo-profile`, which fails when `Cargo.toml`'s
+  `[profile.release]`, or the one `Cargo.nix` was generated with, differs
+  from the standard in one of its keys, and names them (other keys and
+  other profiles may exist), and when the two tables differ, `package`
+  and `build-override` included ("Cargo.nix is stale: run `crate2nix
+  generate`").
+- Every crate's derivation changes, so turning it on rebuilds the
+  workspace once. Check `rust-crate2nix-profiles` (`rust-overlay`) builds
+  the fixture `nix/checks/rust-profiles` with it.
 
 ## cargo (`buildRustPackage`)
 
@@ -461,6 +517,9 @@ deterministic") when the bytes differ, and `strings` shows the build
 directory.
 
 ## Cargo profiles (dev shell, `rust-test`)
+
+The release profile, also of crate2nix builds: skill `rust-workspace`,
+"Release profile".
 
 The `rust-workspace` template's `Cargo.toml` sets
 `[profile.dev] debug = "line-tables-only"` and

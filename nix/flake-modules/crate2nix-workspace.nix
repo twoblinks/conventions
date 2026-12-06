@@ -1,5 +1,7 @@
 # pkgs.crate2nixWorkspace (overlays.rust): a Cargo workspace from its
-# committed Cargo.nix (crate2nix), built with the overlay's buildRustCrate.
+# committed Cargo.nix (crate2nix), built with the overlay's buildRustCrate,
+# or with pkgs.buildRustCrateForProfiles and Cargo's release profile
+# (`applyCargoProfiles`, below).
 # It gives the members' packages, each member's tests and clippy as
 # derivations of their own, the cargo-based lint and the check that
 # Cargo.nix is current. flakeModules.rust uses it for the workspace of a
@@ -56,6 +58,23 @@
 # where buildRustCrate builds it in another directory (a `src` rooted above
 # the crate with `workspace_member = null`), whose path in the repository
 # would be wrong.
+#
+# With `applyCargoProfiles`, by default on when the root Cargo.toml has a
+# `[profile.release]` table, the crates build with that profile, nearly
+# as `cargo build --release` does (the exception below): Cargo.nix gets
+# `applyCargoProfiles = true`, `cargoProfileDefaults = true` and
+# `cargoProfile = "release"`, so crate2nix passes the flags cargo passes
+# (cargo's defaults for what the profile leaves out, `-C
+# embed-bitcode=no` without LTO), and the crates build with
+# pkgs.buildRustCrateForProfiles: the overlay's toolchain and docs-free
+# sources, none of its rustLocalCrateSettings or bitcode handling. The
+# profile must be the standard one (../lib/cargo-release-profile.nix):
+# the check `cargo-profile` compares it with Cargo.toml's and with the
+# one Cargo.nix was generated with, and fails when Cargo.nix was generated
+# from another `[profile.release]`. Build scripts and proc macros get the
+# profile's settings too, opt-level 3: crate2nix does not apply cargo's
+# implicit `build-override` defaults (opt-level 0 for them). Tests and
+# clippy append their flags after the profile's, so theirs win.
 { pkgs, lib }:
 {
   # Directory with Cargo.toml, Cargo.lock and Cargo.nix: a path or a store
@@ -73,6 +92,10 @@
   lints ? (lib.importTOML (root + "/Cargo.toml")).workspace.lints or { },
   # The lock the lint vendors and `cargoNixCurrent` compares with Cargo.nix.
   lockFile ? root + "/Cargo.lock",
+  # The `[profile.release]` table of Cargo.toml, which the check
+  # `cargo-profile` compares with the standard and with Cargo.nix's
+  # (`applyCargoProfiles`). For tests.
+  releaseProfile ? (lib.importTOML (root + "/Cargo.toml")).profile.release or { },
   # Every rustc call of the packages, tests and clippy derivations prints,
   # after rustc exits, one line to stderr with its wall and CPU time, peak
   # memory and blocks read and written (./rustc-timed.rs; the CPU times and
@@ -102,17 +125,35 @@
   # crate2nix 0.15.0, nixpkgs' crate2nix). "workspace" fails evaluation
   # for a Cargo.nix without it.
   featureUnification ? null,
+  # Build with Cargo's profiles instead of the overlay's settings (above):
+  # `release`, which must be the standard, for the packages, tests and
+  # clippy, and the check `cargo-profile` in `checks`. Needs a Cargo.nix
+  # that takes `applyCargoProfiles`. Every crate's derivation changes.
+  # null: on when the root Cargo.toml has a `[profile.release]` table.
+  applyCargoProfiles ? null,
 }:
 assert lib.assertOneOf "crate2nixWorkspace: featureUnification" featureUnification [
   null
   "package"
   "workspace"
 ];
+assert lib.assertMsg (
+  applyCargoProfiles == null || builtins.isBool applyCargoProfiles
+) "crate2nixWorkspace: applyCargoProfiles must be null, true or false";
 assert lib.assertMsg (repository == null || builtins.isPath repository.root or null)
   "crate2nixWorkspace: repository.root must be a path (e.g. ./.), not ${
     lib.generators.toPretty { } (repository.root or null)
   }";
 let
+  # `applyCargoProfiles`, with null resolved from Cargo.toml.
+  profilesOn =
+    if applyCargoProfiles != null then
+      applyCargoProfiles
+    else
+      let
+        manifest = root + "/Cargo.toml";
+      in
+      builtins.pathExists manifest && (lib.importTOML manifest).profile or { } ? release;
   baseOverrides = pkgs.defaultCrateOverrides // crateOverrides;
   buildOverrides = withRepository baseOverrides;
 
@@ -244,14 +285,17 @@ let
   # (the default of a crate's `rust`), and a crate's own `rust` (clippy's).
   buildRustCrateForPkgs =
     p:
+    let
+      buildRustCrate = if profilesOn then p.buildRustCrateForProfiles else p.buildRustCrate;
+    in
     if timeRustc then
       withCrateAttrs (crate: lib.optionalAttrs (crate ? rust) { rust = timedToolchain p crate.rust; }) (
-        p.buildRustCrate.override (old: {
+        buildRustCrate.override (old: {
           rustc = timedToolchain p old.rustc;
         })
       )
     else
-      p.buildRustCrate;
+      buildRustCrate;
 
   cargoNixFunction = import (root + "/Cargo.nix");
   # The released crate2nix 0.15.0 writes a Cargo.nix without it.
@@ -269,6 +313,18 @@ let
       (the released crate2nix 0.15.0, nixpkgs', writes it so). Regenerate it with a crate2nix whose
       Cargo.nix takes the argument, or pass featureUnification = "package".'';
     lib.optionalAttrs takesUnification { featureUnification = unification; };
+  profileArgs = lib.optionalAttrs profilesOn (
+    assert lib.assertMsg ((builtins.functionArgs cargoNixFunction) ? applyCargoProfiles) ''
+      crate2nixWorkspace: ${toString root}/Cargo.nix has no `applyCargoProfiles` argument. Regenerate
+      it with a crate2nix that supports Cargo profiles, or keep the build without them:
+      applyCargoProfiles = false (crate2nixWorkspace, crate2nixMembers { root; applyCargoProfiles; },
+      or conventions.rust.workspace.applyCargoProfiles of flakeModules.rust).'';
+    {
+      applyCargoProfiles = true;
+      cargoProfileDefaults = true;
+      cargoProfile = "release";
+    }
+  );
   importCargoNix =
     overrides:
     cargoNixFunction (
@@ -277,7 +333,8 @@ let
         defaultCrateOverrides = overrides;
       }
       // unificationArgs
-      // lib.optionalAttrs timeRustc { inherit buildRustCrateForPkgs; }
+      // profileArgs
+      // lib.optionalAttrs (timeRustc || profilesOn) { inherit buildRustCrateForPkgs; }
     );
   cargoNix = importCargoNix buildOverrides;
   inherit (cargoNix) workspaceMembers;
@@ -288,7 +345,8 @@ let
       or (throw "crate2nixWorkspace: no workspace member ${name}; members: ${toString memberNames}");
 
   # Tests build with the release settings of the packages, plus what
-  # `cargo test`'s dev profile checks.
+  # `cargo test`'s dev profile checks (after a profile's flags, so they
+  # win).
   testFlags = [
     "-C debug-assertions=on"
     "-C overflow-checks=on"
@@ -403,8 +461,9 @@ let
           # Lints run before code generation, so opt-level 0 finds the
           # same, and no one runs what it builds: the optimizer would take
           # most of the time. rustc takes the last `-C opt-level`, after
-          # buildRustCrate's 3 (and pkgs.rustLocalCrateSettings' optLevel,
-          # which rust-overlay.nix appends after these when it is set).
+          # buildRustCrate's 3 and the profile's (`applyCargoProfiles`;
+          # without it, pkgs.rustLocalCrateSettings' optLevel, which
+          # rust-overlay.nix appends after these when it is set, wins).
           extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [
             "-D warnings"
             "-C opt-level=0"
@@ -503,12 +562,53 @@ let
         only in Cargo.lock: ${toString missing}
         only in Cargo.nix: ${toString extra}'';
     pkgs.runCommand "cargo-nix" { } "touch $out";
+
+  # The workspace's `[profile.release]` (`releaseProfile`, from Cargo.toml)
+  # and the one Cargo.nix was generated with have the standard values
+  # (other keys may exist), and are the same table, `package` and
+  # `build-override` included (Cargo.nix is not stale). Fails to build,
+  # not to evaluate, naming what differs; the message names no path, so
+  # that the derivation does not change with the rest of the source.
+  cargoProfileStandard =
+    let
+      standard = import ../lib/cargo-release-profile.nix;
+      show = v: if v == null then "unset" else builtins.toJSON v;
+      differences =
+        source: profile:
+        lib.concatMap (
+          key:
+          let
+            have = profile.${key} or null;
+          in
+          lib.optional (
+            have != standard.${key}
+          ) "  ${source}: ${key} = ${show have}, expected ${show standard.${key}}"
+        ) (lib.attrNames standard);
+      generated = cargoNix.internal.profilesFromCargoToml.release or { };
+      found =
+        differences "Cargo.toml" releaseProfile
+        ++ differences "Cargo.nix" generated
+        ++ lib.optional (releaseProfile != generated) "  Cargo.nix is stale: run `crate2nix generate`";
+      message = ''
+        The workspace's [profile.release] is not as expected (skill `rust-workspace`, "Release profile"):
+        ${lib.concatStringsSep "\n" found}'';
+    in
+    pkgs.runCommand "cargo-profile" { } (
+      if found == [ ] then
+        "touch $out"
+      else
+        ''
+          echo ${lib.escapeShellArg message} >&2
+          exit 1
+        ''
+    );
 in
 {
   inherit
     members
     test
     cargoNixCurrent
+    cargoProfileStandard
     ;
   clippy = clippyMember;
 
@@ -537,7 +637,8 @@ in
 
   # Checks of every member: `crate-<m>` (the package), `crate-<m>-test`
   # (its tests, with `testInputs.<m>` on PATH; when `tests`),
-  # `crate-<m>-clippy` (when `clippy`) and `cargo-nix`.
+  # `crate-<m>-clippy` (when `clippy`), `cargo-nix` and, when the profiles
+  # apply (`applyCargoProfiles`), `cargo-profile`.
   checks =
     {
       testInputs ? { },
@@ -556,7 +657,8 @@ in
     ) workspaceMembers
     // {
       cargo-nix = cargoNixCurrent;
-    };
+    }
+    // lib.optionalAttrs profilesOn { cargo-profile = cargoProfileStandard; };
 
   # rustfmt, cargo deny and, with `withClippy`, clippy with cargo on `src`
   # (checks/rust-lint.nix). `sourceRoot` for a source rooted above the

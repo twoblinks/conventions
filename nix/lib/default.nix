@@ -4,6 +4,10 @@
   # The general CLIs (../general-clis.nix): `generalClis { inherit pkgs; }`.
   generalClis = import ../general-clis.nix;
 
+  # The standard `[profile.release]` of a Cargo workspace
+  # (./cargo-release-profile.nix), as `lib.importTOML` reads it.
+  cargoReleaseProfile = import ./cargo-release-profile.nix;
+
   # A source without its Markdown, which no check or build reads (rule
   # `nix`), so that a README edit rebuilds nothing, and copies that leave
   # out the Markdown give the same derivations as the checkout:

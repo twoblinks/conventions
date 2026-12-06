@@ -1,0 +1,28 @@
+# Fixture of the check `rust-crate2nix-profiles` (modules/rust-overlay.nix):
+# a workspace built with crate2nixWorkspace's `applyCargoProfiles`, which
+# its `[profile.release]` turns on. The member `app` (a binary with a build
+# script) uses the proc macro of the member `answer` and `dep` by path, a
+# crate outside the workspace, which builds as a dependency.
+# `[profile.release]` is the standard (lib/cargo-release-profile.nix);
+# `[profile.dev]` shows that other profiles may exist. Cargo.nix is
+# generated: `crate2nix generate` here.
+[workspace]
+members = ["crates/answer", "crates/app"]
+exclude = ["dep"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[profile.release]
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = true
+lto = false
+codegen-units = 16
+strip = "none"
+
+[profile.dev]
+debug = "line-tables-only"

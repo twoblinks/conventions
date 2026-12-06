@@ -1,0 +1,9 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+answer = { path = "../answer" }
+dep = { path = "../../dep" }
