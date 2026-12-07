@@ -13,8 +13,10 @@
 - **A volume for `/nix`**, `<name>-nix`, which keeps the Nix store when the
   container is recreated.
 - **`.devcontainer/devcontainer.json`**, generated from the module's
-  options. The check `devcontainer-json` keeps the committed file equal to
-  it; `devc init` writes it.
+  options, and `.devcontainer/initialize.sh`, its `initializeCommand` on a
+  host without Nix ([below](#without-nix-on-the-host)). The check
+  `devcontainer-json` keeps the committed files equal to the generated
+  ones; `devc init` writes them.
 - **`devc`** (`tools/crates/devc`, built on first use) in the host's dev
   shell: builds the image, loads it into Docker or Podman and starts or
   enters the container, with the dev container CLI (the one VS Code uses).
@@ -82,6 +84,32 @@ builder. There `devc build` evaluates the image's reference and, when the
 runtime lacks it, builds the package's `tarball`: the image compressed,
 built by the Linux builder, which the Mac downloads alone, without the
 image's store paths.
+
+### Without Nix on the host
+
+Where the host has no Nix but Docker, `initializeCommand` runs
+`.devcontainer/initialize.sh`: `devc build` in a container of Nix's image
+(`nixos/nix`), with Docker's socket, so that the image and the volume end
+up as on a host with Nix. The builder's store is a volume of its own,
+`<name>-devc-builder-<Nix's version>`, which keeps what it built for the
+next build; the first build downloads and builds the whole image.
+
+This is how VS Code's "Clone Repository in Container Volume" works, which
+runs `initializeCommand` in a container of its own, without Nix: the
+builder takes the workspace from that container's volumes. On a Mac,
+Docker's Linux VM builds the image, without a Linux builder for Nix. On a
+Linux host, the builder gives the volume's files the host user's IDs, as
+`devc` does. The builder takes the coding agents' builds from
+llm-agents.nix's cache. The host's logins of the agents stay there:
+log in once in the container.
+
+The builder keeps every image it built: remove its volume (`docker volume
+rm <name>-devc-builder-<version>`) to free the space; the next build
+starts again from the downloads. It needs Docker with its socket at
+`/var/run/docker.sock` on the daemon's host: not Podman, rootless or remote
+Docker. Not a git worktree or jj workspace either, whose repository is
+outside the workspace; nor native Windows, where `initializeCommand` is not
+a POSIX shell (WSL is).
 
 ## Coding agents
 
