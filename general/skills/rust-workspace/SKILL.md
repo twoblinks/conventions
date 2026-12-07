@@ -6,9 +6,9 @@ description: Set up a Cargo workspace with the standard lint policy, toolchain p
 # Rust workspace
 
 Policies are in the rule `rust`. `template/` next to this file is a complete
-minimal workspace (lint policy in `Cargo.toml`, `deny.toml`,
-`rust-toolchain.toml`, one crate); the conventions repo checks it with the
-Nix checks below.
+minimal workspace (lint policy and release profile in `Cargo.toml`,
+`deny.toml`, `rust-toolchain.toml`, one crate); the conventions repo checks
+it with the Nix checks below.
 
 1. Nix dev shell with the `rust` feature (skill `nix-devshell`).
 2. Copy `template/` into the repo root (`cp -rL`; merge `.gitignore`), or
@@ -64,9 +64,10 @@ strip = "none"
   dependencies too (ThinLTO within each crate, none across crates).
 - `strip = "none"`: nixpkgs' stdenv strips the binaries.
 
-To build the crate2nix packages, tests and clippy with it, add it to
-`Cargo.toml` and run `crate2nix generate`: a `[profile.release]` table
-turns it on (`applyCargoProfiles` of `pkgs.crate2nixWorkspace` and
+The template's `Cargo.toml` has it; an existing workspace adds it to its
+root `Cargo.toml` and runs `crate2nix generate`. With a
+`[profile.release]` table, the crate2nix packages, tests and clippy build
+with it (`applyCargoProfiles` of `pkgs.crate2nixWorkspace` and
 `conventions.rust.workspace` forces it on or off). The check
 `cargo-profile` then fails when the profile of `Cargo.toml` or `Cargo.nix`
 does not have these exact values (`debug = 0` fails, too), or when

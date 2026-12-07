@@ -43,6 +43,15 @@ unimplemented = "warn"
 # Silent truncation matters for sizes and offsets.
 as_conversions = "warn"
 
+[profile.release]
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = true
+lto = false
+codegen-units = 16
+strip = "none"
+
 # Less debug info: line numbers in backtraces of our code, none for
 # dependencies (a fresh `cargo test` builds ~13% faster). Debuggers then
 # show no variables; set `debug = true` locally when needed.
