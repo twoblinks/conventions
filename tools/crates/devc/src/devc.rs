@@ -26,6 +26,10 @@ pub(crate) struct Settings {
     /// The generated devcontainer.json, for checkouts without one.
     #[arg(long, env = "DEVC_CONFIG")]
     pub(crate) config: PathBuf,
+    /// The generated initialize.sh: devcontainer.json's initializeCommand
+    /// on a host without Nix.
+    #[arg(long, env = "DEVC_INITIALIZE")]
+    pub(crate) initialize: Option<PathBuf>,
     /// `docker` or `podman`. Default: whichever is on PATH, docker first.
     #[arg(long, env = "DEVC_RUNTIME")]
     pub(crate) runtime: Option<String>,
@@ -297,14 +301,19 @@ impl Devc {
         )))
     }
 
-    /// The host user's UID and GID, unless root's.
+    /// The host user's UID and GID, unless root's: `DEVC_HOST_UID` and
+    /// `DEVC_HOST_GID` when devc runs in a container for the host
+    /// (initialize.sh), else its own.
     fn host_ids(&self) -> Option<[String; 2]> {
-        let id = |flag: &str| {
+        let id = |var: &str, flag: &str| {
             self.tools
-                .query("id", &[flag])
+                .var(var)
+                .and_then(|id| id.into_string().ok())
+                .filter(|id| !id.is_empty())
+                .or_else(|| self.tools.query("id", &[flag]))
                 .map(|id| id.trim_end().to_owned())
         };
-        let ids = [id("-u")?, id("-g")?];
+        let ids = [id("DEVC_HOST_UID", "-u")?, id("DEVC_HOST_GID", "-g")?];
         (ids[0] != "0").then_some(ids)
     }
 
@@ -527,17 +536,27 @@ pub(crate) fn print_config(settings: &Settings) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes the generated devcontainer.json into the checkout.
+/// Writes the generated devcontainer.json and initialize.sh into the
+/// checkout.
 pub(crate) fn init(settings: &Settings, tools: &Tools) -> Result<(), String> {
     let dir = checkout(tools)?.join(".devcontainer");
-    let target = dir.join("devcontainer.json");
-    let write = || -> std::io::Result<()> {
-        fs::create_dir_all(&dir)?;
-        fs::write(&target, fs::read(&settings.config)?)?;
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o644))
-    };
-    write().map_err(|e| format!("{}: {e}", target.display()))?;
-    eprintln!("devc: wrote .devcontainer/devcontainer.json");
+    let files = [
+        Some((&settings.config, "devcontainer.json")),
+        settings
+            .initialize
+            .as_ref()
+            .map(|initialize| (initialize, "initialize.sh")),
+    ];
+    for (source, name) in files.into_iter().flatten() {
+        let target = dir.join(name);
+        let write = || -> std::io::Result<()> {
+            fs::create_dir_all(&dir)?;
+            fs::write(&target, fs::read(source)?)?;
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o644))
+        };
+        write().map_err(|e| format!("{}: {e}", target.display()))?;
+        eprintln!("devc: wrote .devcontainer/{name}");
+    }
     Ok(())
 }
 

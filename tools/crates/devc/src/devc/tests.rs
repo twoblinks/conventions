@@ -71,6 +71,7 @@ impl Fixture {
         fs::write(root.join("out/image.tar.zst"), "image\n").unwrap();
         fs::set_permissions(&stream, fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(root.join("config.json"), "{\"image\": \"name:latest\"}\n").unwrap();
+        fs::write(root.join("initialize.sh"), "#!/bin/sh\n").unwrap();
         Fixture { tmp }
     }
 
@@ -115,6 +116,7 @@ impl Fixture {
             flake: "nix".into(),
             attr: "devcontainer".into(),
             config: root.join("config.json"),
+            initialize: Some(root.join("initialize.sh")),
             runtime: None,
             volume: None,
             mount_parent,
@@ -234,6 +236,26 @@ fn build_copies_the_store_into_the_volume() {
         );
     } else {
         assert_eq!(log[3..], [sync, &label], "{log:#?}");
+    }
+}
+
+#[test]
+fn build_takes_the_host_ids_of_initialize_sh() {
+    let f = Fixture::new();
+    f.write("state/image-name:abc", "");
+    let mut devc = f.devc(&[
+        ("DEVC_HOST_UID", Path::new("1002")),
+        ("DEVC_HOST_GID", Path::new("1003")),
+    ]);
+    devc.settings.volume = Some("name-nix".into());
+    devc.build().unwrap();
+    let log = f.log();
+    if std::env::consts::OS == "linux" {
+        assert!(
+            log[3].ends_with("devcontainer-sync-store /mnt 1002 1003"),
+            "{log:#?}"
+        );
+        assert!(!log.iter().any(|line| line.starts_with("id ")), "{log:#?}");
     }
 }
 
@@ -435,6 +457,10 @@ fn stop_rm_and_init() {
         written.metadata().unwrap().permissions().mode() & 0o777,
         0o644
     );
+    assert_eq!(
+        fs::read_to_string(f.path().join("repo/.devcontainer/initialize.sh")).unwrap(),
+        "#!/bin/sh\n"
+    );
 }
 
 #[test]
@@ -450,6 +476,7 @@ fn runtime() {
         flake: "nix".into(),
         attr: "devcontainer".into(),
         config: f.path().join("config.json"),
+        initialize: None,
         runtime: None,
         volume: None,
         mount_parent: false,

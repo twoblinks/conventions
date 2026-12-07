@@ -147,6 +147,24 @@ in
       cfg = config.conventions.devcontainer;
       json = pkgs.formats.json { };
       devcontainerJson = json.generate "devcontainer.json" cfg.settings;
+      # initializeCommand on a host without Nix (VS Code's "Clone Repository
+      # in Container Volume"): `devc build` in a container of Nix's image.
+      # Its store's volume is named for the image, whose /nix it starts from.
+      nixImageVersion = "2.36.0";
+      initializeScript = pkgs.replaceVars ../devcontainer/initialize.sh {
+        flakeDir = lib.escapeShellArg cfg.flakeDir;
+        # By digest: it runs with Docker's socket.
+        nixImage = "nixos/nix:${nixImageVersion}@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470";
+        builderVolume = "${cfg.name}-devc-builder-${nixImageVersion}";
+        # llm-agents.nix's cache of the agents' builds, which the builder
+        # does not take from that flake. Always: whether the image has
+        # agents would evaluate them, and their flake, here.
+        builderNixConfig = lib.concatStringsSep "\n" [
+          "extra-experimental-features = nix-command flakes"
+          "extra-substituters = https://cache.numtide.com"
+          "extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
+        ];
+      };
 
       image = pkgs.callPackage ../devcontainer/image.nix {
         inherit (cfg)
@@ -204,6 +222,7 @@ in
               --set DEVC_FLAKE ${lib.escapeShellArg cfg.flakeDir} \
               --set DEVC_ATTR devcontainer \
               --set DEVC_CONFIG ${devcontainerJson} \
+              --set DEVC_INITIALIZE ${initializeScript} \
               --set DEVC_MOUNT_PARENT ${lib.boolToString cfg.mountParent} \
               ${volumeFlag} \
               ${lib.optionalString cfg.cli.enable "--prefix PATH : ${lib.makeBinPath [ pkgs.devcontainer ]}"}
@@ -217,8 +236,13 @@ in
           # On the host, before VS Code or `devcontainer up` creates the
           # container: builds and loads the image, and copies its store paths
           # into the volume. With git, as `devc`: the flake's relative inputs
-          # elsewhere in the repository are there.
-          initializeCommand = lib.mkDefault "nix run \"git+file:\${localWorkspaceFolder}?dir=${cfg.flakeDir}#devc\" -- build";
+          # elsewhere in the repository are there. Without Nix, the same in a
+          # container of Nix's image (initialize.sh).
+          initializeCommand = lib.mkDefault (
+            "if command -v nix > /dev/null; "
+            + "then nix run \"git+file:\${localWorkspaceFolder}?dir=${cfg.flakeDir}#devc\" -- build; "
+            + "else sh \"\${localWorkspaceFolder}/.devcontainer/initialize.sh\" \"\${localWorkspaceFolder}\"; fi"
+          );
           customizations.vscode.extensions = [
             "mkhl.direnv"
             "jnoortheen.nix-ide"
@@ -249,8 +273,9 @@ in
           # whole repository only: `path:./nix` has just the flake's directory.
           lib.optionalAttrs (src != null && builtins.pathExists "${src}/${cfg.flakeDir}") {
             devcontainer-json = pkgs.runCommand "devcontainer-json" { } ''
-              if ! diff -u ${src}/.devcontainer/devcontainer.json ${devcontainerJson}; then
-                echo ".devcontainer/devcontainer.json differs from the generated one: run 'devc init'" >&2
+              if ! diff -u ${src}/.devcontainer/devcontainer.json ${devcontainerJson} \
+                || ! diff -u ${src}/.devcontainer/initialize.sh ${initializeScript}; then
+                echo ".devcontainer/ differs from the generated files: run 'devc init'" >&2
                 exit 1
               fi
               touch $out
@@ -295,6 +320,9 @@ in
             cd repo
             devc init 2> /dev/null
             diff -u ../config.json .devcontainer/devcontainer.json
+            grep -q 'source=test-devc-builder-' .devcontainer/initialize.sh
+            if grep -qE '@[A-Za-z]+@' .devcontainer/initialize.sh; then exit 1; fi
+            $jq -r .initializeCommand ../config.json | grep -q '/.devcontainer/initialize.sh'
           '';
         };
       })
