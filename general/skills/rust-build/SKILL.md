@@ -417,8 +417,9 @@ When the workspace's root `Cargo.toml` has a `[profile.release]` table,
 builds with it instead of the settings above, so that `cargo build
 --release` and the Nix build compile nearly the same way: build scripts
 and proc macros compile at opt-level 3 here, at opt-level 0 with cargo
-(below). To opt in, add the standard profile to `Cargo.toml` and run
-`crate2nix generate` (skill `rust-workspace`, "Release profile";
+(below). The `rust-workspace` template has the standard profile; to add
+it to a workspace, put it in `Cargo.toml` and run `crate2nix generate`
+(skill `rust-workspace`, "Release profile";
 `nix/lib/cargo-release-profile.nix` of the conventions flake, also its
 `lib.cargoReleaseProfile`). `applyCargoProfiles` (default null: decided
 by `Cargo.toml`) forces it on with true or off with false.
