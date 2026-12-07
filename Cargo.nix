@@ -872,6 +872,17 @@ rec {
           "std"
         ];
       };
+      "foldhash" = rec {
+        crateName = "foldhash";
+        version = "0.2.0";
+        edition = "2021";
+        readme = "README.md";
+        sha256 = "1nvgylb099s11xpfm1kn2wcsql080nqmnhj1l25bp3r2b35j9kkp";
+        authors = [ "Orson Peters <orsonpeters@gmail.com>" ];
+        features = {
+          "default" = [ "std" ];
+        };
+      };
       "getrandom" = rec {
         crateName = "getrandom";
         version = "0.4.3";
@@ -1205,10 +1216,6 @@ rec {
           ];
           "sval" = [ "dep:sval" ];
         };
-        resolvedDefaultFeatures = [
-          "default"
-          "std"
-        ];
       };
       "is_terminal_polyfill" = rec {
         crateName = "is_terminal_polyfill";
@@ -1932,19 +1939,22 @@ rec {
       };
       "serde_json" = rec {
         crateName = "serde_json";
-        version = "1.0.151";
+        version = "1.0.157";
         edition = "2021";
         readme = "README.md";
-        sha256 = "051zww7lvpw147vvwss1ng6w587qyrkzg75fvj08q2dfrmgbahf8";
-        authors = [
-          "Erick Tryzelaar <erick.tryzelaar@gmail.com>"
-          "David Tolnay <dtolnay@gmail.com>"
-        ];
+        sha256 = "1k5rgrb1glikgq6gqn0lb9zgmj6v6gc1wp5px74xyn2bhpbhgg6y";
         dependencies = [
+          {
+            name = "foldhash";
+            packageId = "foldhash";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
           {
             name = "indexmap";
             packageId = "indexmap";
             optional = true;
+            usesDefaultFeatures = false;
           }
           {
             name = "itoa";
@@ -1984,7 +1994,8 @@ rec {
           "indexmap" = [ "dep:indexmap" ];
           "preserve_order" = [
             "indexmap"
-            "std"
+            "alloc"
+            "dep:foldhash"
           ];
           "std" = [
             "memchr/std"
@@ -1992,6 +2003,7 @@ rec {
           ];
         };
         resolvedDefaultFeatures = [
+          "alloc"
           "default"
           "indexmap"
           "preserve_order"
