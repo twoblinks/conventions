@@ -36,6 +36,8 @@
 # - pkgs.rustToolchainPlatform: rustPlatform (buildRustPackage) with it, for
 #   Rust packages we build ourselves with cargo. Its cargoSetupHook brings
 #   pkgs.rustBuildDirHook.
+# - pkgs.defaultCrateOverrides: nixpkgs' with fixes for registry crates
+#   that do not build reproducibly (crateFixes below).
 # - pkgs.rustBuildDirHook: maps the build directory to /build in the
 #   binaries (./rust-build-dir-hook.sh), so that a build with and one without
 #   Nix's sandbox give the same bytes. For cargo builds with a toolchain of
@@ -171,6 +173,28 @@ let
       # clippy-driver for `useClippy`, with the toolchain's sysroot.
       clippy = final.rustLintToolchain;
     };
+  # Fixes for registry crates whose builds are not reproducible, merged into
+  # pkgs.defaultCrateOverrides (a workspace's `crateOverrides` for the same
+  # crate replace them).
+  #
+  # multiversion-macros 0.8 collects the targets of
+  # `#[multiversion(targets(...))]` into a HashMap and writes the `cfg`
+  # lists of the dispatcher in its iteration order, which changes from run
+  # to run. rustc hashes those attributes into the crate hash of the crate
+  # that uses the macro (exr), so its rlib differs between builds, and a
+  # crate built on one build fails to link with the other ("can't find
+  # crate", E0463/E0460). 0.9 uses a BTreeMap; exr 1.74 requires 0.8.
+  crateFixes = {
+    multiversion-macros =
+      attrs:
+      lib.optionalAttrs (lib.versionAtLeast attrs.version "0.8" && lib.versionOlder attrs.version "0.9") {
+        postPatch = (attrs.postPatch or "") + ''
+          substituteInPlace src/dispatcher.rs \
+            --replace-fail 'use std::collections::HashMap;' 'use std::collections::BTreeMap;' \
+            --replace-fail '.collect::<HashMap<_, _>>()' '.collect::<BTreeMap<_, _>>()'
+        '';
+      };
+  };
   toolchain =
     final: components:
     final.callPackage ../flake-modules/rust-toolchain.nix {
@@ -217,6 +241,15 @@ in
     # Codegen units, opt-level, LTO and bitcode come from the profile that
     # Cargo.nix applies; buildRustCrate's own defaults stay below them.
     buildRustCrateForProfiles = withDocsFreeSources (toolchainBuildRustCrate final prev);
+    defaultCrateOverrides =
+      prev.defaultCrateOverrides
+      // lib.mapAttrs (
+        name: fix: attrs:
+        let
+          base = (prev.defaultCrateOverrides.${name} or (_: { })) attrs;
+        in
+        base // fix (attrs // base)
+      ) crateFixes;
     rustBuildDirHook = final.makeSetupHook { name = "rust-build-dir-hook"; } ./rust-build-dir-hook.sh;
     rustToolchainPlatform =
       (final.makeRustPlatform {
@@ -666,6 +699,38 @@ in
             exit 1
           fi
           ${hello}/bin/hello
+          touch $out
+        '';
+
+      # The fixes of crateFixes still match the sources they patch:
+      # multiversion-macros 0.8.1 has no HashMap left in its dispatcher;
+      # 0.9, which has the fix upstream, is left alone.
+      checks.rust-crate-fixes =
+        let
+          version = "0.8.1";
+          crate = {
+            crateName = "multiversion-macros";
+            inherit version;
+            src = pkgs.fetchurl {
+              name = "multiversion-macros-${version}.tar.gz";
+              url = "https://static.crates.io/crates/multiversion-macros/multiversion-macros-${version}.crate";
+              sha256 = "1q9mrsfiimiv6m1yrimwa8vndhxhs0p8aif6hwfs5njf7qy0qpm0";
+            };
+          };
+          fixed = crate // rustPkgs.defaultCrateOverrides.multiversion-macros crate;
+        in
+        assert lib.assertMsg (
+          (rustPkgs.defaultCrateOverrides.multiversion-macros (crate // { version = "0.9.2"; })) == { }
+        ) "overlays.rust: the multiversion-macros fix applies to 0.9, which needs none";
+        pkgs.runCommand "rust-crate-fixes" { } ''
+          tar xzf ${fixed.src}
+          cd multiversion-macros-${version}
+          ${fixed.postPatch}
+          grep -q 'BTreeMap<_, _>' src/dispatcher.rs
+          if grep -n HashMap src/dispatcher.rs; then
+            echo "multiversion-macros ${version}: a HashMap is left in the dispatcher" >&2
+            exit 1
+          fi
           touch $out
         '';
 
