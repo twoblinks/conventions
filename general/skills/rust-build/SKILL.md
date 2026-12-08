@@ -112,6 +112,19 @@ serde_json loop, on 18 cores (Nix `cores = 0`, `max-jobs = 18`):
 Change them with an overlay after `overlays.rust`:
 `rustLocalCrateSettings = prev.rustLocalCrateSettings // { lto = "thin"; }`.
 
+### Registry crate fixes (`crateFixes`)
+
+The overlay's `pkgs.defaultCrateOverrides` adds fixes for registry crates
+whose builds are not reproducible (`crateFixes` in
+`nix/modules/rust-overlay.nix`, check `rust-crate-fixes`): a crate that
+differs between two builds breaks every crate built on the other build
+when a cache serves both ("can't find crate", E0463/E0460). Look for one
+with `nix build --rebuild` on the crate's derivation. Fixed:
+multiversion-macros 0.8 (exr's), whose dispatcher lists its
+targets in HashMap order; 0.9 has the fix. A workspace's own
+`crateOverrides` for such a crate replace the fix: merge it in
+(`pkgs.defaultCrateOverrides.<crate> attrs // { ... }`).
+
 ### Bitcode in rlibs (`rustEmbedBitcode`)
 
 Only LTO reads the bitcode in an rlib. Generic and `#[inline]` functions
