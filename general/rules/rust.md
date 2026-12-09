@@ -58,6 +58,16 @@ Setting up a workspace: skill `rust-workspace`.
   reads the JSON's `level`, `target`, `message` and fields into a record's
   severity, scope, body and attributes; text with colour escapes it can
   only store as is.
+- Long-running programs that allocate on several threads (servers and
+  workers on tokio's multi-threaded runtime, rayon pools), also with CLI
+  subcommands, use jemalloc: `tikv-jemallocator` as the binary crate's
+  `#[global_allocator]`, next to `main`; under
+  `cfg(not(target_env = "msvc"))` where the crate also builds for Windows.
+  Reason: glibc's malloc keeps a burst's peak and fragments across its
+  per-thread arenas; musl's (static builds) is slow under contention. Not
+  in CLIs, hooks, one-shot jobs, GUI apps or programs on tokio's
+  current-thread runtime: jemalloc costs build time and binary size, and
+  a process that exits soon gives its memory back anyway.
 - Unit tests next to the code (`#[cfg(test)] mod tests`). Prefer real files
   and processes in temp dirs over mocks.
 - Few dependencies, especially for tools that run often (startup time,
