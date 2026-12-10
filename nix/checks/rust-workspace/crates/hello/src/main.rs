@@ -17,11 +17,11 @@ fn locations() {
     println!("flat::other {}", flat::other_location());
     println!(
         "repository {}",
-        option_env!("TWOBLINKS_REPOSITORY_URL").unwrap_or(unset)
+        option_env!("CRATE_REPOSITORY_URL").unwrap_or(unset)
     );
     println!(
         "hello crate {}",
-        option_env!("TWOBLINKS_CRATE_PATH").unwrap_or(unset)
+        option_env!("CRATE_PATH_IN_REPOSITORY").unwrap_or(unset)
     );
     println!("greet crate {}", greet::crate_path().unwrap_or(unset));
     println!("fetched crate {}", fetched::crate_path().unwrap_or(unset));

@@ -110,8 +110,8 @@
   # crate2nix writes for the members and path dependencies) is its path
   # relative to `root` (`app/crates/web/src/main.rs`), of any other
   # crate `/<name>-<version>/src/de.rs`, never a path in the repository.
-  # Local crates get `TWOBLINKS_REPOSITORY_URL` (`url`) and
-  # `TWOBLINKS_CRATE_PATH` (their directory relative to `root`) in their
+  # Local crates get `CRATE_REPOSITORY_URL` (`url`) and
+  # `CRATE_PATH_IN_REPOSITORY` (their directory relative to `root`) in their
   # build's environment, for `option_env!`; their Cargo.toml must be at the
   # top of their source (or its `workspace_member`). Every crate's
   # derivation changes; null builds as without it.
@@ -192,8 +192,8 @@ let
         + lib.optionalString (target != "") (remapScript target);
     }
     // lib.optionalAttrs local {
-      TWOBLINKS_REPOSITORY_URL = repository.url;
-      TWOBLINKS_CRATE_PATH = dir;
+      CRATE_REPOSITORY_URL = repository.url;
+      CRATE_PATH_IN_REPOSITORY = dir;
     };
   # A local crate's directory relative to `repository.root`, from the path
   # its source was made from (`origSrc` of lib.cleanSourceWith and

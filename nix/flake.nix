@@ -176,7 +176,7 @@
                         };
                       };
                     in
-                    flake.checks.${system}.crate-hello.TWOBLINKS_CRATE_PATH or null;
+                    flake.checks.${system}.crate-hello.CRATE_PATH_IN_REPOSITORY or null;
                 in
                 assert lib.assertMsg (
                   cratePath {
