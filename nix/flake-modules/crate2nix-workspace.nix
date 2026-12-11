@@ -75,6 +75,11 @@
 # profile's settings too, opt-level 3: crate2nix does not apply cargo's
 # implicit `build-override` defaults (opt-level 0 for them). Tests and
 # clippy append their flags after the profile's, so theirs win.
+#
+# A Cargo.nix that takes `crate2nixConfig` gets the settings above as a
+# module (`conventionsModule`) and the workspace's modules
+# (`crate2nixConfig`) with it, and, where it takes `crate2nixLib`,
+# pkgs.crate2nixConfigLib (skill `rust-build`, "crate2nixConfig").
 { pkgs, lib }:
 {
   # Directory with Cargo.toml, Cargo.lock and Cargo.nix: a path or a store
@@ -131,6 +136,11 @@
   # that takes `applyCargoProfiles`. Every crate's derivation changes.
   # null: on when the root Cargo.toml has a `[profile.release]` table.
   applyCargoProfiles ? null,
+  # crate2nix's `crate2nixConfig`: a module or a list of modules, merged
+  # with the workspace's crate2nix-config.nix and the conventions' module
+  # (below), e.g. `{ pkgs, ... }: { crates.foo.buildInputs = [ pkgs.zlib ]; }`.
+  # Needs a Cargo.nix that takes `crate2nixConfig`.
+  crate2nixConfig ? [ ],
 }:
 assert lib.assertOneOf "crate2nixWorkspace: featureUnification" featureUnification [
   null
@@ -145,8 +155,22 @@ assert lib.assertMsg (repository == null || builtins.isPath repository.root or n
     lib.generators.toPretty { } (repository.root or null)
   }";
 let
-  # `applyCargoProfiles`, with null resolved from Cargo.toml.
+  # Whether the profiles apply: `applyCargoProfiles`, or for a Cargo.nix
+  # with `crate2nixConfig`, what the modules made of it. Null, which leaves
+  # it to Cargo.nix, is refused: the builder and the checks must know.
   profilesOn =
+    if takesConfig then
+      let
+        value = cargoNix.crate2nixConfig.applyCargoProfiles;
+      in
+      assert lib.assertMsg (value != null) ''
+        crate2nixWorkspace: ${toString root}: a crate2nixConfig module sets applyCargoProfiles to null;
+        set it to true or false.'';
+      value
+    else
+      profilesRequested;
+  # `applyCargoProfiles`, with null resolved from Cargo.toml.
+  profilesRequested =
     if applyCargoProfiles != null then
       applyCargoProfiles
     else
@@ -283,10 +307,11 @@ let
     };
   # buildRustCrate with the rustc it would use timed: its `rustc` argument
   # (the default of a crate's `rust`), and a crate's own `rust` (clippy's).
-  buildRustCrateForPkgs =
-    p:
+  buildRustCrateForPkgs = buildRustCrateForPkgsWith profilesRequested;
+  buildRustCrateForPkgsWith =
+    profiles: p:
     let
-      buildRustCrate = if profilesOn then p.buildRustCrateForProfiles else p.buildRustCrate;
+      buildRustCrate = if profiles then p.buildRustCrateForProfiles else p.buildRustCrate;
     in
     if timeRustc then
       withCrateAttrs (crate: lib.optionalAttrs (crate ? rust) { rust = timedToolchain p crate.rust; }) (
@@ -298,8 +323,17 @@ let
       buildRustCrate;
 
   cargoNixFunction = import (root + "/Cargo.nix");
+  cargoNixArgs = builtins.functionArgs cargoNixFunction;
   # The released crate2nix 0.15.0 writes a Cargo.nix without it.
-  takesUnification = (builtins.functionArgs cargoNixFunction) ? featureUnification;
+  takesUnification = cargoNixArgs ? featureUnification;
+  # A Cargo.nix of crate2nix with `crate2nixConfig` gets the settings
+  # below as a module instead of as arguments, which would beat every
+  # module, the workspace's included.
+  takesConfig = cargoNixArgs ? crate2nixConfig;
+  # One generated with a base config takes crate2nix's config library
+  # (`crate2nixLibDefault = false` in crate2nix.json: no default).
+  takesLib = cargoNixArgs ? crate2nixLib;
+  configModules = lib.toList crate2nixConfig;
   unification =
     if featureUnification != null then
       featureUnification
@@ -313,7 +347,7 @@ let
       (the released crate2nix 0.15.0, nixpkgs', writes it so). Regenerate it with a crate2nix whose
       Cargo.nix takes the argument, or pass featureUnification = "package".'';
     lib.optionalAttrs takesUnification { featureUnification = unification; };
-  profileArgs = lib.optionalAttrs profilesOn (
+  profileArgs = lib.optionalAttrs profilesRequested (
     assert lib.assertMsg ((builtins.functionArgs cargoNixFunction) ? applyCargoProfiles) ''
       crate2nixWorkspace: ${toString root}/Cargo.nix has no `applyCargoProfiles` argument. Regenerate
       it with a crate2nix that supports Cargo profiles, or keep the build without them:
@@ -325,16 +359,66 @@ let
       cargoProfile = "release";
     }
   );
+  # The settings of `unificationArgs`, `profileArgs` and
+  # `buildRustCrateForPkgs` as definitions of priority 1100: they beat
+  # crate2nix's base config (1200) and the defaults of Cargo.nix's
+  # arguments, and lose to every module of the workspace, also with
+  # `lib.mkDefault` (1000). A value passed to crate2nixWorkspace has
+  # priority 1050: it beats the fallbacks, and a module's `lib.mkDefault`
+  # beats it.
+  conventionsModule =
+    { config, ... }:
+    let
+      fallback = lib.mkOverride 1100;
+      passed = lib.mkOverride 1050;
+    in
+    {
+      _file = "the conventions' crate2nixWorkspace";
+      # TODO: crate2nix's "0.16-workspace", once the workspaces moved
+      # their overrides to modules. Until then the derivations stay those
+      # of crate2nix 0.15's defaults: the base config that crate2nix.json
+      # names (a `lib.mkDefault` in Cargo.nix) does not apply.
+      baseConfig = lib.mkOverride 999 null;
+      featureUnification =
+        if featureUnification != null then passed featureUnification else fallback "workspace";
+      applyCargoProfiles =
+        if applyCargoProfiles != null then passed applyCargoProfiles else fallback profilesRequested;
+      # Cargo's release profile with cargo's defaults, wherever a module
+      # turns the profiles on; nothing while they are off.
+      cargoProfileDefaults = fallback true;
+      cargoProfile = fallback "release";
+      # The builder follows the profiles in effect.
+      buildRustCrateForPkgs = fallback (
+        p:
+        assert lib.assertMsg (config.applyCargoProfiles != null)
+          "crate2nixWorkspace: a crate2nixConfig module sets applyCargoProfiles to null; set it to true or false.";
+        buildRustCrateForPkgsWith config.applyCargoProfiles p
+      );
+    };
+  configArgs = {
+    crate2nixConfig = [ conventionsModule ] ++ configModules;
+  }
+  // lib.optionalAttrs takesLib {
+    crate2nixLib = { inherit (pkgs) crate2nixConfigLib; };
+  };
   importCargoNix =
     overrides:
+    assert lib.assertMsg (takesConfig || configModules == [ ]) ''
+      crate2nixWorkspace: ${toString root}/Cargo.nix has no `crate2nixConfig` argument. Regenerate it
+      with a crate2nix that has it, or leave crate2nixConfig out.'';
     cargoNixFunction (
       {
         inherit pkgs;
         defaultCrateOverrides = overrides;
       }
-      // unificationArgs
-      // profileArgs
-      // lib.optionalAttrs (timeRustc || profilesOn) { inherit buildRustCrateForPkgs; }
+      // (
+        if takesConfig then
+          configArgs
+        else
+          unificationArgs
+          // profileArgs
+          // lib.optionalAttrs (timeRustc || profilesRequested) { inherit buildRustCrateForPkgs; }
+      )
     );
   cargoNix = importCargoNix buildOverrides;
   inherit (cargoNix) workspaceMembers;
@@ -382,7 +466,7 @@ let
       }
     );
   testBuildRustCrate =
-    p: (buildRustCrateForPkgs p).override { defaultCrateOverrides = testOverrides; };
+    p: (buildRustCrateForPkgsWith profilesOn p).override { defaultCrateOverrides = testOverrides; };
 
   # Cargo.nix with the test overrides as its defaults: crate2nix shares
   # the crates of its members' test builds between them
@@ -391,8 +475,10 @@ let
   # This second import resolves the features again and instantiates the
   # crates of its graphs once more: once per graph, not per member.
   testCargoNix = importCargoNix testOverrides;
+  # The unification in effect: a module may change it.
+  unificationOn = if takesConfig then cargoNix.crate2nixConfig.featureUnification else unification;
   sharedTestGraph =
-    unification == "workspace"
+    unificationOn == "workspace"
     && cargoNix.internal ? workspaceBuiltRustCrates
     && cargoNix.internal ? buildCrateInGraph;
 

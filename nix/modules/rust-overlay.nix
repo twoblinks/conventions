@@ -31,6 +31,8 @@
 #   Cargo.nix: the members' packages, each member's tests and clippy, the
 #   lint, and the check that Cargo.nix is current
 #   (flake-modules/crate2nix-workspace.nix). flakeModules.rust builds with it.
+# - pkgs.crate2nixConfigLib: crate2nix's `crate2nixConfig` library, which
+#   crate2nixWorkspace passes to a Cargo.nix that takes it.
 # - pkgs.crate2nixMembers src (or `{ root; applyCargoProfiles ? null; }`):
 #   its `members`, `{ <member> = package; }`.
 # - pkgs.rustToolchainPlatform: rustPlatform (buildRustPackage) with it, for
@@ -264,6 +266,10 @@ in
             });
           }
         );
+    # crate2nix's `crate2nixConfig` library at the `crate2nix` input: a
+    # Cargo.nix generated with a base config and `"crate2nixLibDefault":
+    # false` takes it as `crate2nixLib.crate2nixConfigLib`.
+    crate2nixConfigLib = import "${inputs.crate2nix}/crate2nix/templates/nix/crate2nix/config.nix";
     crate2nixWorkspace = import ../flake-modules/crate2nix-workspace.nix {
       pkgs = final;
       inherit lib;
@@ -384,6 +390,33 @@ in
         root = ../checks/rust-workspace;
         featureUnification = "package";
       };
+      # A workspace module (`crate2nixConfig`): an environment variable for
+      # `hello`; a module's `lib.mkDefault` beats the value passed to
+      # crate2nixWorkspace, for the packages and the tests' graph alike.
+      configured = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-workspace;
+        crate2nixConfig.crates.hello.env.CONVENTIONS_CHECK = "set";
+      };
+      packageByModule = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-workspace;
+        featureUnification = "workspace";
+        crate2nixConfig.featureUnification = lib.mkDefault "package";
+      };
+      # Null for applyCargoProfiles, which leaves it to Cargo.nix, is refused.
+      profilesNull =
+        builtins.tryEval
+          (rustPkgs.crate2nixWorkspace {
+            root = ../checks/rust-workspace;
+            crate2nixConfig.applyCargoProfiles = lib.mkForce null;
+          }).members.hello.drvPath;
+      # A Cargo.nix without `crate2nixConfig` refuses modules.
+      configWithoutArgument =
+        builtins.tryEval
+          (rustPkgs.crate2nixWorkspace {
+            root = ../checks/rust-cargo-nix-without-profiles;
+            applyCargoProfiles = false;
+            crate2nixConfig = { };
+          }).members;
       # With `repository`, rooted at conventions/nix: `fetched` and `flat`
       # built from a derivation, as dependencies from a registry are, and
       # `hello` with an override of its own, which the remap must survive.
@@ -943,6 +976,24 @@ in
       # (the tests and clippy build); null changes no derivation; a local
       # crate outside the root fails evaluation, one built below the top of
       # its source fails to build.
+      checks.rust-crate2nix-config =
+        assert lib.assertMsg (
+          (configured.members.hello.CONVENTIONS_CHECK or null) == "set"
+        ) "crate2nixWorkspace: a crate2nixConfig module does not reach the crate";
+        assert lib.assertMsg
+          (
+            (packageByModule.members.hello).drvPath == perPackage.members.hello.drvPath
+            && (packageByModule.test "hello" { }).drvPath == (perPackage.test "hello" { }).drvPath
+            && (packageByModule.clippy "hello").drvPath == (perPackage.clippy "hello").drvPath
+          )
+          "crate2nixWorkspace: a module's featureUnification does not beat the passed value in the packages and the tests";
+        assert lib.assertMsg (
+          !configWithoutArgument.success
+        ) "crate2nixWorkspace: crate2nixConfig is not refused for a Cargo.nix without the argument";
+        assert lib.assertMsg (
+          !profilesNull.success
+        ) "crate2nixWorkspace: a module's applyCargoProfiles = null is not refused";
+        pkgs.runCommand "rust-crate2nix-config" { } "touch $out";
       checks.rust-crate2nix-repository =
         let
           hello = repositoryFixture.members.hello;

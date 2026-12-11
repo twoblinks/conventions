@@ -198,7 +198,7 @@ Per crate, through the arguments of `Cargo.nix`
 
 `pkgs.crate2nixWorkspace { root; crateOverrides; testCrateOverrides;
 lints; lockFile; timeRustc; repository; featureUnification;
-applyCargoProfiles; }` (and `releaseProfile`, for tests) reads `root/Cargo.nix` (and `Cargo.toml`,
+applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads `root/Cargo.nix` (and `Cargo.toml`,
 `Cargo.lock`) and returns:
 
 | Attribute | What |
@@ -222,6 +222,34 @@ directory of the compile is gone by then. `crateOverrides` apply to everything,
 `testCrateOverrides` on top of them to the test and clippy graphs (a
 member's `src` with the README a test reads). The member itself, and a
 member it depends on, compiles again with the test flags.
+
+### crate2nixConfig
+
+A `Cargo.nix` of a current crate2nix takes `crate2nixConfig`, crate2nix's
+module for the settings of its crates (`crates.<name>.buildInputs`,
+`localCrates.env`, ...; crate2nix's docs, "crate2nixConfig"). Generate it
+with a `crate2nix.json` next to `Cargo.toml`, with the crate2nix of the
+conventions flake's `crate2nix` input (its dev shell's `crate2nix`):
+
+```json
+{ "baseConfig": "0.16-workspace", "crate2nixLibDefault": false }
+```
+
+The file then leaves out crate2nix's config library, which
+crate2nixWorkspace passes (`pkgs.crate2nixConfigLib`, from that input;
+another crate2nix version can generate a `Cargo.nix` that the library
+refuses, naming what to regenerate). For such a `Cargo.nix`,
+crate2nixWorkspace gives `featureUnification`, the profile settings and
+`buildRustCrateForPkgs` as a module: its own defaults at priority 1100,
+values passed to it at 1050. Modules of the workspace (`crate2nixConfig`,
+a `crate2nix-config.nix` next to `Cargo.nix`) override both, also with
+`lib.mkDefault` (1000). `defaultCrateOverrides` stays an argument, which
+no module can change. A setting the module has is better there than in
+`crateOverrides`; nixpkgs' overrides of `-sys` crates apply after the
+module and replace its lists, so additions to them stay in
+`crateOverrides`. `crate2nixConfig` reaches crate2nixWorkspace only, not
+`crate2nixMembers`. TODO: the base config is off (`baseConfig` null)
+for now: a temporary setting of crate2nixWorkspace.
 
 The clippy derivation compiles with `pkgs.rustLintToolchain`, the
 toolchain with clippy, for rustc and clippy-driver both, so clippy-driver's
@@ -421,7 +449,7 @@ checks = ws.checks { testInputs.web = [ pkgs.cacert pkgs.postgresql ]; } // {
 With `flakeModules.rust`, the same through `conventions.rust.workspace`:
 `crateOverrides`, `testCrateOverrides`, `testInputs` (every test),
 `crateTestInputs.<member>`, `crate2nixTests`, `crate2nixClippy`,
-`timeRustc`, `featureUnification`, `applyCargoProfiles`, `repository` (the workspace is then read from
+`timeRustc`, `featureUnification`, `applyCargoProfiles`, `crate2nixConfig`, `repository` (the workspace is then read from
 `root` + `conventions.projectPath`, which must be `conventions.src`'s
 files) and `cargoTest` (the cargo `rust-test` check; only it runs doc
 tests).

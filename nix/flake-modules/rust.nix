@@ -167,6 +167,10 @@ in
             default = null;
             description = "Whether the crate2nix packages, tests and clippy build with the root Cargo.toml's `[profile.release]`, which must be the standard, with the check `cargo-profile`; null: when Cargo.toml has a `[profile.release]` table (pkgs.crate2nixWorkspace's `applyCargoProfiles`; skill `rust-workspace`, \"Release profile\").";
           };
+          crate2nixConfig = lib.mkOption {
+            type = lib.types.deferredModule;
+            description = "Optional: crate2nix's `crate2nixConfig` module for the crate2nix builds, merged with the workspace's crate2nix-config.nix, for the packages, tests and clippy of this module (not pkgs.crate2nixMembers); definitions from several modules merge, e.g. `{ pkgs, ... }: { crates.foo.buildInputs = [ pkgs.zlib ]; }` (pkgs.crate2nixWorkspace's `crate2nixConfig`, skill `rust-build`).";
+          };
           cargoTest =
             lib.mkEnableOption "the `rust-test` check, `cargo test` of the whole workspace: the only check that runs doc tests"
             // {
@@ -180,6 +184,7 @@ in
   config.perSystem =
     {
       config,
+      options,
       pkgs,
       moduleCheck,
       ...
@@ -233,6 +238,8 @@ in
           featureUnification
           applyCargoProfiles
           ;
+        # Only when defined: a Cargo.nix without the argument takes none.
+        crate2nixConfig = lib.optional options.conventions.rust.workspace.crate2nixConfig.isDefined ws.crate2nixConfig;
       };
       crate2nixClippy = ws.crate2nix && ws.crate2nixClippy;
     in

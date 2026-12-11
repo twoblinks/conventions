@@ -19,6 +19,11 @@
     llm-agents.url = "git+https://github.com/numtide/llm-agents.nix?shallow=1";
     llm-agents.inputs.nixpkgs.follows = "nixpkgs";
     llm-agents.inputs.flake-parts.follows = "flake-parts";
+    # crate2nix's `crate2nixConfig` library for the committed Cargo.nix
+    # (pkgs.crate2nixConfigLib), and the dev shell's crate2nix. Its source
+    # only: consumers' locks get none of crate2nix's own inputs.
+    crate2nix.url = "git+https://github.com/nix-community/crate2nix?shallow=1";
+    crate2nix.flake = false;
   };
 
   outputs =
