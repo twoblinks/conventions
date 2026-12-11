@@ -964,7 +964,7 @@ in
             "greet"
           ]
           && repositoryClippy.preConfigure == hello.preConfigure
-          && repositoryClippy.TWOBLINKS_CRATE_PATH == hello.TWOBLINKS_CRATE_PATH
+          && repositoryClippy.CRATE_PATH_IN_REPOSITORY == hello.CRATE_PATH_IN_REPOSITORY
         ) "crate2nixWorkspace: the clippy graph has other remaps or dependencies";
         assert lib.assertMsg (
           !outsideRoot.success

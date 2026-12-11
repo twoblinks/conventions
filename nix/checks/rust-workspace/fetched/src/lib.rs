@@ -10,5 +10,5 @@ pub fn location() -> &'static str {
 /// This crate's directory in the repository, which local crates alone have.
 #[must_use]
 pub fn crate_path() -> Option<&'static str> {
-    option_env!("TWOBLINKS_CRATE_PATH")
+    option_env!("CRATE_PATH_IN_REPOSITORY")
 }

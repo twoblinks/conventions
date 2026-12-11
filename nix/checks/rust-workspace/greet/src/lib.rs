@@ -16,7 +16,7 @@ pub fn location() -> &'static str {
 /// `repository`).
 #[must_use]
 pub fn crate_path() -> Option<&'static str> {
-    option_env!("TWOBLINKS_CRATE_PATH")
+    option_env!("CRATE_PATH_IN_REPOSITORY")
 }
 
 /// The greeting for `name`, in capitals (the feature `shout`).

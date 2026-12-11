@@ -149,7 +149,7 @@ in
             );
             default = null;
             example = lib.literalExpression ''{ root = ../..; url = "https://github.com/<owner>/<repo>"; }'';
-            description = "The repository of the crate2nix builds: local crates' `file!()` relative to its root, `TWOBLINKS_REPOSITORY_URL` and `TWOBLINKS_CRATE_PATH` in their builds (pkgs.crate2nixWorkspace's `repository`, skill `rust-build`).";
+            description = "The repository of the crate2nix builds: local crates' `file!()` relative to its root, `CRATE_REPOSITORY_URL` and `CRATE_PATH_IN_REPOSITORY` in their builds (pkgs.crate2nixWorkspace's `repository`, skill `rust-build`).";
           };
           featureUnification = lib.mkOption {
             type = lib.types.nullOr (

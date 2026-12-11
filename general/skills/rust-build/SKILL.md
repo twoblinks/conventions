@@ -376,9 +376,12 @@ touch them. `repository = { root = ./.; url =
   `/<name>-<version>/src/de.rs`: absolute, so that nothing that turns paths
   into links to the repository takes it for a file there.
 
-Local crates also get `TWOBLINKS_REPOSITORY_URL` (`url`) and
-`TWOBLINKS_CRATE_PATH` (their directory relative to `root`) in their
-build's environment, for `option_env!`.
+Local crates also get `CRATE_REPOSITORY_URL` (`url`) and
+`CRATE_PATH_IN_REPOSITORY` (their directory relative to `root`) in their
+build's environment, for `option_env!`. A cargo build has neither
+unless the repository's `.cargo/config.toml` sets the URL (`[env]`) and a
+crate's `build.rs` its path (`cargo:rustc-env=CRATE_PATH_IN_REPOSITORY=...`);
+code that reads them treats a missing one as unknown.
 
 It is a crateOverride of every crate, after the crate's own (its final
 `src` decides), the same in all three graphs, so that they still share the
