@@ -374,11 +374,6 @@ let
     in
     {
       _file = "the conventions' crate2nixWorkspace";
-      # TODO: crate2nix's "0.16-workspace", once the workspaces moved
-      # their overrides to modules. Until then the derivations stay those
-      # of crate2nix 0.15's defaults: the base config that crate2nix.json
-      # names (a `lib.mkDefault` in Cargo.nix) does not apply.
-      baseConfig = lib.mkOverride 999 null;
       featureUnification =
         if featureUnification != null then passed featureUnification else fallback "workspace";
       applyCargoProfiles =
@@ -387,6 +382,24 @@ let
       # turns the profiles on; nothing while they are off.
       cargoProfileDefaults = fallback true;
       cargoProfile = fallback "release";
+      # The workspace's own .cargo/config.toml (or the legacy
+      # .cargo/config, which cargo prefers), not those of the directories
+      # above it up to the repository's root, which the base config's
+      # `true` reads too: a parent directory's file (in a monorepo,
+      # another project's), which a published copy lacks, would change
+      # the build without changing the workspace's source.
+      dotCargoConfig = fallback (
+        let
+          legacy = root + "/.cargo/config";
+          file = root + "/.cargo/config.toml";
+        in
+        if builtins.pathExists legacy then
+          lib.importTOML legacy
+        else if builtins.pathExists file then
+          lib.importTOML file
+        else
+          false
+      );
       # The builder follows the profiles in effect.
       buildRustCrateForPkgs = fallback (
         p:

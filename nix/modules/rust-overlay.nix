@@ -409,6 +409,10 @@ in
             root = ../checks/rust-workspace;
             crate2nixConfig.applyCargoProfiles = lib.mkForce null;
           }).members.hello.drvPath;
+      withoutBaseConfig = rustPkgs.crate2nixWorkspace {
+        root = ../checks/rust-workspace;
+        crate2nixConfig.baseConfig = lib.mkForce null;
+      };
       # A Cargo.nix without `crate2nixConfig` refuses modules.
       configWithoutArgument =
         builtins.tryEval
@@ -993,6 +997,14 @@ in
         assert lib.assertMsg (
           !profilesNull.success
         ) "crate2nixWorkspace: a module's applyCargoProfiles = null is not refused";
+        # The base config of crate2nix.json ("0.16-workspace"): the
+        # workspace's crates show their warnings, which a module can turn
+        # off with the base config.
+        assert lib.assertMsg (
+          untimed.members.hello.capLints or null == "warn"
+          && (greetOf untimed.members.hello).capLints or null == "warn"
+          && withoutBaseConfig.members.hello.capLints or null != "warn"
+        ) "crate2nixWorkspace: the base config of crate2nix.json does not apply";
         pkgs.runCommand "rust-crate2nix-config" { } "touch $out";
       checks.rust-crate2nix-repository =
         let
