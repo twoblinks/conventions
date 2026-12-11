@@ -31,11 +31,20 @@ Setting up a workspace: skill `rust-workspace`.
   skill's template) holds the license policy.
 - Silence a lint with `#[expect(lint, reason = "...")]` on the smallest
   item, not `allow`.
-- `unsafe` lives in a few small crates whose only job is a safe interface
-  around it (syscalls, FFI). Only those crates opt in with
-  `#![expect(unsafe_code, reason = "...")]`; the workspace denies it. Every
-  `unsafe` block has a `// SAFETY:` comment. Prefer safe wrappers
-  (`rustix`, `std`) over `libc` where they exist.
+- No `unsafe` unless it is needed: use a safe crate (`std`, `rustix`,
+  a maintained wrapper) where one exists, even if it costs a dependency
+  (this outweighs "few dependencies", below) or a little speed. `unsafe`
+  only where nothing safe can do the job, or where measurements show the
+  safe way is too slow. Reason: one unsound block can
+  corrupt memory anywhere, and reviewers cannot check it as easily as
+  safe code.
+- Where `unsafe` is needed, put it behind a safe interface in a small
+  crate of its own whose only job is that interface (such as a syscall,
+  FFI or a hot loop). Only those crates opt in with
+  `#![expect(unsafe_code, reason = "...")]`, the reason saying why nothing
+  safe does; the workspace denies it. A single-file program built without
+  dependencies keeps its `unsafe` in place and says so in the reason. Every
+  `unsafe` block has a `// SAFETY:` comment.
 - Errors: `thiserror` for error types in libraries, `anyhow` (with
   `.context(...)`) in binaries, tests and experiment drivers.
 - Secrets in `secrecy::SecretString` or `SecretBox` (rule `secrets`):

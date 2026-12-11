@@ -18,8 +18,10 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"
 
 [workspace.lints.rust]
-# `deny`, not `forbid`: a crate that wraps syscalls or FFI behind a safe
-# interface opts in with `#![expect(unsafe_code, reason = "...")]`.
+# `deny`, not `forbid`: a small crate whose only job is a safe interface
+# around unsafe code (rule `rust`) opts in with
+# `#![expect(unsafe_code, reason = "...")]`; the reason says why nothing
+# safe does.
 unsafe_code = "deny"
 missing_debug_implementations = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
