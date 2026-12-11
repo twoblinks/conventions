@@ -436,11 +436,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sysv-shm"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "sysv-shm-gc"
 version = "0.1.0"
 dependencies = [
  "clap",
- "libc",
+ "rustix",
+ "sysv-shm",
 ]
 
 [[package]]

@@ -9,12 +9,13 @@
 //! user's segments, otherwise one's own; a segment meant to outlive its
 //! creator with nothing attached goes too. darwinModules.claude-sandbox runs
 //! it every minute (docs/claude-sandbox.md).
-#![expect(unsafe_code, reason = "kill(2) and shmctl(2) through libc")]
 
 use std::io::Error;
 use std::process::{Command, ExitCode};
 
 use clap::Parser;
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
 
 /// Remove System V shared memory segments that nothing uses any more.
 #[derive(Debug, Parser)]
@@ -156,26 +157,24 @@ fn running(pid: i32) -> bool {
     if pid <= 0 {
         return false;
     }
-    // SAFETY: signal 0 sends nothing; kill only checks the process exists.
-    if unsafe { libc::kill(pid, 0) } == 0 {
-        return true;
-    }
+    // Not 0 or negative (a process group): checked above.
+    let Some(pid) = Pid::from_raw(pid) else {
+        return false;
+    };
     // EPERM: it exists, under another user.
-    Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    matches!(test_kill_process(pid), Ok(()) | Err(Errno::PERM))
 }
 
 /// Removes a segment; `false` when it is another user's or already gone.
 /// Removing one that a process attaches meanwhile only takes its key away:
 /// the kernel frees it when the last process detaches.
 fn remove(id: i32) -> Result<bool, Error> {
-    // SAFETY: IPC_RMID reads no buffer, so a null one is allowed.
-    if unsafe { libc::shmctl(id, libc::IPC_RMID, std::ptr::null_mut()) } == 0 {
-        return Ok(true);
-    }
-    let e = Error::last_os_error();
-    match e.raw_os_error() {
-        Some(libc::EPERM | libc::EACCES | libc::EINVAL) => Ok(false),
-        _ => Err(e),
+    match sysv_shm::remove(id) {
+        Ok(()) => Ok(true),
+        Err(e) => match Errno::from_io_error(&e) {
+            Some(Errno::PERM | Errno::ACCESS | Errno::INVAL) => Ok(false),
+            _ => Err(e),
+        },
     }
 }
 

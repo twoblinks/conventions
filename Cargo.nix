@@ -173,6 +173,21 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "sysv-shm" = rec {
+      packageId = "sysv-shm";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "sysv-shm";
+      };
+      # The test executables, not run. Overridable like `build`.
+      buildTests = internal.buildRustCrateWithFeatures {
+        packageId = "sysv-shm";
+        buildTests = true;
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "sysv-shm-gc" = rec {
       packageId = "sysv-shm-gc";
       build = internal.buildRustCrateWithFeatures {
@@ -2093,6 +2108,29 @@ rec {
           "proc-macro"
         ];
       };
+      "sysv-shm" = rec {
+        crateName = "sysv-shm";
+        version = "0.1.0";
+        edition = "2024";
+        localCrate = {
+          relativePath = "/tools/crates/sysv-shm";
+          src = localCratesSrc "/tools/crates/sysv-shm";
+        };
+        # The source with the default filter. With `localCratesFileset`, the
+        # crate is built from `internal.filesetLocalCrateSrc` instead.
+        src = lib.cleanSourceWith {
+          filter = sourceFilter;
+          src = localCrate.src;
+        };
+        libName = "sysv_shm";
+        dependencies = [
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+        ];
+
+      };
       "sysv-shm-gc" = rec {
         crateName = "sysv-shm-gc";
         version = "0.1.0";
@@ -2121,8 +2159,16 @@ rec {
             features = [ "derive" ];
           }
           {
-            name = "libc";
-            packageId = "libc";
+            name = "rustix";
+            packageId = "rustix";
+            features = [
+              "fs"
+              "process"
+            ];
+          }
+          {
+            name = "sysv-shm";
+            packageId = "sysv-shm";
           }
         ];
 
@@ -2626,6 +2672,7 @@ rec {
       "conventions"
       "devc"
       "jjx"
+      "sysv-shm"
       "sysv-shm-gc"
     ];
 
