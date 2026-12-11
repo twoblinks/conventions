@@ -249,6 +249,14 @@ in
           # the shell's packages only.
           ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.libiconv;
           devshell.env.RUST_SRC_PATH = "${cfg.targetToolchain}/lib/rustlib/src/rust/library";
+          # The cc wrapper's hardening without fortify (nor fortify3):
+          # cargo's dev profile compiles C with `-O0`, where glibc warns
+          # that _FORTIFY_SOURCE needs optimization, and configure checks
+          # with `-Werror` fail (tikv-jemalloc-sys). Applies to all C built
+          # in the shell; Nix builds keep it.
+          devshell.env.NIX_HARDENING_ENABLE = lib.concatStringsSep " " (
+            lib.subtractLists [ "fortify" "fortify3" ] pkgs.stdenv.cc.defaultHardeningFlags
+          );
           checks.module-rust = moduleCheck {
             name = "rust";
             modules = [ module ];
@@ -260,6 +268,9 @@ in
               [ "$(cargo run --quiet --offline)" = "Hello, world!" ]
               [ -f "$RUST_SRC_PATH/core/src/lib.rs" ]
               rust-analyzer --version
+              # C at -O0 with -Werror, as cargo's dev profile builds it.
+              printf '#include <stdio.h>\nint main(void) { return 0; }\n' \
+                | cc -O0 -Werror -x c -c -o /dev/null -
             '';
           };
           # `targets`: the toolchain builds for wasm, linked by its own
