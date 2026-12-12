@@ -248,8 +248,13 @@ no module can change. A setting the module has is better there than in
 `crateOverrides`; nixpkgs' overrides of `-sys` crates apply after the
 module and replace its lists, so additions to them stay in
 `crateOverrides`. `crate2nixConfig` reaches crate2nixWorkspace only, not
-`crate2nixMembers`. TODO: the base config is off (`baseConfig` null)
-for now: a temporary setting of crate2nixWorkspace.
+`crate2nixMembers`. The base config of `crate2nix.json` applies where
+crate2nixWorkspace sets nothing: with "0.16-workspace", only
+`localCrates.capLints = "warn"`, so the workspace's own crates show their
+warnings in the build log. crate2nixWorkspace applies the workspace's own
+`.cargo/config.toml` (its rustflags and `[env]`, and its `[profile.*]`
+when the profiles are on), not those of the directories above it nor
+`$CARGO_HOME`'s.
 
 The clippy derivation compiles with `pkgs.rustLintToolchain`, the
 toolchain with clippy, for rustc and clippy-driver both, so clippy-driver's
@@ -257,37 +262,35 @@ sysroot is the rustc it wraps. The dependencies' rlibs come from
 `pkgs.rustToolchain`; both toolchains hold fenix's one rustc component, so
 they link. `flakeModules.rust` sets both to its own toolchain.
 
-nixpkgs' `buildRustCrate` has clippy-driver (`useClippy`, `clippy`) from
-26.11 on. On an older nixpkgs, such as a stable release that NixOS hosts
-follow, the overlay's `buildRustCrate` is the build-rust-crate of the
-conventions' `nixpkgs` input called with that nixpkgs' packages (stdenv,
-jq, ...), as nixpkgs' `all-packages.nix` calls it; evaluation fails when
-neither nixpkgs has clippy. The packages, tests and clippy of a workspace
-build on one set of dependency derivations, on the nixpkgs the hosts
-deploy. For the crates of such a nixpkgs:
+The overlay's `buildRustCrate` is crate2nix's (`nix/build-rust-crate` of
+the conventions' `crate2nix` input: a copy of nixpkgs' build-rust-crate),
+called with the given nixpkgs' packages (stdenv, jq, ...), as nixpkgs'
+`all-packages.nix` calls its own. It evaluates faster than nixpkgs' and
+has clippy-driver (`useClippy`, `clippy`) on every nixpkgs, so the
+packages, tests and clippy of a workspace build on one set of dependency
+derivations, also on a stable nixpkgs that NixOS hosts follow.
 
-- Their build commands are those of the `nixpkgs` input's
-  build-rust-crate: a crate's binaries compile in parallel (make), the
+- The crates follow the `crate2nix` input: an update of it that changes
+  its copy rebuilds every crate, host binaries included.
+- Its build commands: a crate's binaries compile in parallel (make), the
   crate's source root is remapped to `/<name>-<version>`, and
   `CARGO_CFG_TARGET_ENV` is the target's `target_env` as rustc reports
   it: `gnu` for a Linux gnu target, `musl` for a static build, empty on
   macOS.
-- That value comes from `rust.platform.env`, which the older nixpkgs' lib
+- That value comes from `rust.platform.env`, which an older nixpkgs' lib
   lacks: the overlay adds it to the host platform, and to the build
   platform when it is the host platform (build-rust-crate compares the
   two to tell a cross build), from the `nixpkgs` input's
-  `lib/systems/rustc-target-env.nix`.
-- They follow the `nixpkgs` input: an update of it that changes
-  build-rust-crate or that table rebuilds every such crate, host binaries
-  included, and one that no longer fits the older nixpkgs fails their
-  evaluation. Check `rust-crate2nix-stable` builds the fixture, its clippy
-  and the `repository` paths on the conventions' `nixpkgs-stable`.
+  `lib/systems/rustc-target-env.nix`. An update of that table rebuilds the
+  crates of such a nixpkgs. Check `rust-crate2nix-stable` builds the
+  fixture, its clippy and the `repository` paths on the conventions'
+  `nixpkgs-stable`.
 
 The binaries' targets compile in subshells of make, which see only
-exported variables, and nixpkgs' build-crate.nix does not export
-`RUSTC_DRIVER`: the clippy derivation exports it (its `preBuild`, set on
-the derivation), so that a binary's unit tests compile with clippy-driver
-too.
+exported variables. crate2nix's build-crate.nix exports `RUSTC_DRIVER`, so
+a binary's unit tests compile with clippy-driver too; the clippy
+derivation also exports it itself (its `preBuild`), as nixpkgs' builder
+needed (TODO: remove).
 
 `timeRustc = true` (default false) replaces the rustc buildRustCrate
 uses in the packages, tests and clippy derivations (its `rustc`, and a
@@ -537,7 +540,7 @@ again fails, e.g. nix2container ("Digest did not match").
   in a phase appends `$rustBuildDirFlags` itself.
 - A cargo build with a toolchain of its own (wasm targets, nixpkgs'
   `rustPlatform`): `nativeBuildInputs = [ pkgs.rustBuildDirHook ]`.
-- crate2nix: nixpkgs' `buildRustCrate` passes
+- crate2nix: its `buildRustCrate` passes
   `--remap-path-prefix=$NIX_BUILD_TOP=/` itself; check `rust-overlay`
   asserts both. The crate's own sources are relative paths, which it does
   not touch (`repository` above).

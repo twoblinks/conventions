@@ -36,8 +36,8 @@
 # each member's tests and clippy build a graph of their own.
 #
 # buildRustCrate reads `useClippy`, `clippy`, `rust` and `buildTests` from
-# the crate's own attributes, not from `crateOverrides` (nixpkgs'
-# build-rust-crate/default.nix, the defaults block), so the clippy variant
+# the crate's own attributes, not from `crateOverrides` (crate2nix's
+# nix/build-rust-crate/vendored/default.nix, the defaults block), so the clippy variant
 # sets them through crate2nix's `buildRustCrateForPkgsFunc`, and takes the
 # graph with the dev-dependencies from `internal.buildCrateInGraph` or
 # `internal.builtRustCratesWithFeatures` (crate2nix's private API, as
@@ -51,7 +51,7 @@
 # touch. The remap is a crateOverride of every crate, applied after the
 # crate's own (its final `src` decides), in the same way in all graphs, so
 # that they share the dependencies' derivations. Its flags go to
-# `EXTRA_RUSTC_FLAGS`, which nixpkgs' build-rust-crate/lib.sh passes to
+# `EXTRA_RUSTC_FLAGS`, which build-rust-crate's lib.sh passes to
 # every rustc call of the library, binaries and tests (not to build.rs);
 # buildRustCrate does not set it itself. A local crate's Cargo.toml must be
 # at the top of its source, or at its `workspace_member`: its build fails
@@ -374,11 +374,6 @@ let
     in
     {
       _file = "the conventions' crate2nixWorkspace";
-      # TODO: crate2nix's "0.16-workspace", once the workspaces moved
-      # their overrides to modules. Until then the derivations stay those
-      # of crate2nix 0.15's defaults: the base config that crate2nix.json
-      # names (a `lib.mkDefault` in Cargo.nix) does not apply.
-      baseConfig = lib.mkOverride 999 null;
       featureUnification =
         if featureUnification != null then passed featureUnification else fallback "workspace";
       applyCargoProfiles =
@@ -387,6 +382,24 @@ let
       # turns the profiles on; nothing while they are off.
       cargoProfileDefaults = fallback true;
       cargoProfile = fallback "release";
+      # The workspace's own .cargo/config.toml (or the legacy
+      # .cargo/config, which cargo prefers), not those of the directories
+      # above it up to the repository's root, which the base config's
+      # `true` reads too: a parent directory's file (in a monorepo,
+      # another project's), which a published copy lacks, would change
+      # the build without changing the workspace's source.
+      dotCargoConfig = fallback (
+        let
+          legacy = root + "/.cargo/config";
+          file = root + "/.cargo/config.toml";
+        in
+        if builtins.pathExists legacy then
+          lib.importTOML legacy
+        else if builtins.pathExists file then
+          lib.importTOML file
+        else
+          false
+      );
       # The builder follows the profiles in effect.
       buildRustCrateForPkgs = fallback (
         p:
@@ -578,13 +591,14 @@ let
           }).crates.${packageId};
     in
     crate.overrideAttrs (old: {
-      # Works around nixpkgs' build-crate.nix, which compiles the binaries
-      # (with `buildTests`, their unit tests) in subshells of make, which
-      # see only exported variables, and does not export its
-      # RUSTC_DRIVER: they would compile with rustc. Its assignment after
-      # preBuild keeps the export. On the derivation, so that an override
-      # of preBuild in `crateOverrides` keeps it. Remove once nixpkgs
-      # exports RUSTC_DRIVER.
+      # build-crate.nix compiles the binaries (with `buildTests`, their
+      # unit tests) in subshells of make, which see only exported
+      # variables; nixpkgs' does not export its RUSTC_DRIVER, so they
+      # would compile with rustc. crate2nix's (the overlay's) exports it
+      # itself: this export is redundant there (TODO: remove it, and the
+      # checks' assertions on it). Its assignment after preBuild keeps the
+      # export. On the derivation, so that an override of preBuild in
+      # `crateOverrides` keeps it.
       preBuild = (old.preBuild or "") + "\nexport RUSTC_DRIVER\n";
     });
 
