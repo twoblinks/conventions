@@ -205,7 +205,7 @@ applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads 
 |---|---|
 | `members` | `{ <member> = package; }` (what `crate2nixMembers` returns). |
 | `binary { package; pname ? package; }` | The member's package, the same derivation as in `members`, with `meta.mainProgram` merged in; a variant made with `override` or `overrideAttrs` keeps the name. |
-| `test <member> { inputs ? [ ]; env ? { }; }` | The member's unit and integration tests, run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. |
+| `test <member> { inputs ? [ ]; env ? { }; }` | The member's unit and integration tests, compiled at `-C opt-level=1` and run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. |
 | `clippy <member>` | The member's lib, bins and tests compiled with clippy-driver, the `[workspace.lints]` of `Cargo.toml` (`lints`) and `-D warnings`, at `-C opt-level=0` (lints run before code generation, and nothing runs the output). |
 | `cargoNixCurrent` | Fails when `Cargo.nix` does not list the packages of `Cargo.lock`, by name and version. |
 | `cargoProfileStandard` | Fails when the release profile of `Cargo.toml` or `Cargo.nix` is not the standard, or `Cargo.nix` is stale ("Release profile" below). |
@@ -214,8 +214,10 @@ applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads 
 
 Tests and clippy build the members with the packages' release settings
 plus `-C debug-assertions=on -C overflow-checks=on`, what `cargo test`'s
-dev profile checks, and with `CARGO_MANIFEST_DIR` set to the crate's
-source in the store: a test that reads a fixture through
+dev profile checks; the tests at `-C opt-level=1` instead of the
+profile's (much faster to compile than 3), clippy at 0. Dependencies keep
+the packages' opt-level and share their builds. `CARGO_MANIFEST_DIR` is
+set to the crate's source in the store: a test that reads a fixture through
 `env!("CARGO_MANIFEST_DIR")` finds it in the derivation that runs the
 tests, also without Nix's sandbox (the CI runners), where the build
 directory of the compile is gone by then. `crateOverrides` apply to everything,
@@ -496,9 +498,9 @@ with `flakeModules.rust` as `conventions.rust.workspace.applyCargoProfiles
   opt-level 3, where cargo uses opt-level 0. Overflow checks are on in
   every crate, dependencies included: arithmetic overflow panics.
 - No `-C strip`: nixpkgs' stdenv strips the binaries.
-- The tests and clippy append their flags (`-C debug-assertions=on -C
-  overflow-checks=on`, clippy's `-C opt-level=0`) after the profile's, so
-  theirs win.
+- The tests and clippy append their flags to the members (`-C
+  debug-assertions=on -C overflow-checks=on`, the tests' `-C opt-level=1`,
+  clippy's `-C opt-level=0`) after the profile's, so theirs win.
 - `checks` gains `cargo-profile`, which fails when `Cargo.toml`'s
   `[profile.release]`, or the one `Cargo.nix` was generated with, differs
   from the standard in one of its keys, and names them (other keys and
