@@ -36,8 +36,8 @@
 # each member's tests and clippy build a graph of their own.
 #
 # buildRustCrate reads `useClippy`, `clippy`, `rust` and `buildTests` from
-# the crate's own attributes, not from `crateOverrides` (nixpkgs'
-# build-rust-crate/default.nix, the defaults block), so the clippy variant
+# the crate's own attributes, not from `crateOverrides` (crate2nix's
+# nix/build-rust-crate/vendored/default.nix, the defaults block), so the clippy variant
 # sets them through crate2nix's `buildRustCrateForPkgsFunc`, and takes the
 # graph with the dev-dependencies from `internal.buildCrateInGraph` or
 # `internal.builtRustCratesWithFeatures` (crate2nix's private API, as
@@ -51,7 +51,7 @@
 # touch. The remap is a crateOverride of every crate, applied after the
 # crate's own (its final `src` decides), in the same way in all graphs, so
 # that they share the dependencies' derivations. Its flags go to
-# `EXTRA_RUSTC_FLAGS`, which nixpkgs' build-rust-crate/lib.sh passes to
+# `EXTRA_RUSTC_FLAGS`, which build-rust-crate's lib.sh passes to
 # every rustc call of the library, binaries and tests (not to build.rs);
 # buildRustCrate does not set it itself. A local crate's Cargo.toml must be
 # at the top of its source, or at its `workspace_member`: its build fails
@@ -591,13 +591,14 @@ let
           }).crates.${packageId};
     in
     crate.overrideAttrs (old: {
-      # Works around nixpkgs' build-crate.nix, which compiles the binaries
-      # (with `buildTests`, their unit tests) in subshells of make, which
-      # see only exported variables, and does not export its
-      # RUSTC_DRIVER: they would compile with rustc. Its assignment after
-      # preBuild keeps the export. On the derivation, so that an override
-      # of preBuild in `crateOverrides` keeps it. Remove once nixpkgs
-      # exports RUSTC_DRIVER.
+      # build-crate.nix compiles the binaries (with `buildTests`, their
+      # unit tests) in subshells of make, which see only exported
+      # variables; nixpkgs' does not export its RUSTC_DRIVER, so they
+      # would compile with rustc. crate2nix's (the overlay's) exports it
+      # itself: this export is redundant there (TODO: remove it, and the
+      # checks' assertions on it). Its assignment after preBuild keeps the
+      # export. On the derivation, so that an override of preBuild in
+      # `crateOverrides` keeps it.
       preBuild = (old.preBuild or "") + "\nexport RUSTC_DRIVER\n";
     });
 

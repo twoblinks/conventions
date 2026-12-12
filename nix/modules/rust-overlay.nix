@@ -9,18 +9,18 @@
 #   e.g. `[ "wasm32-unknown-unknown" ]`).
 # - pkgs.rustLintToolchain: the same with clippy and rustfmt, for the lint
 #   and the clippy derivations.
-# - pkgs.buildRustCrate, which crate2nix's Cargo.nix uses: builds with it,
-#   compiles the repository's own crates with pkgs.rustLocalCrateSettings,
-#   and every crate without bitcode in its rlib unless
-#   pkgs.rustEmbedBitcode (on with LTO).
-#   On a nixpkgs whose buildRustCrate has no clippy-driver (`useClippy`,
-#   before 26.11), it is the build-rust-crate of this flake's `nixpkgs`
-#   input with the given nixpkgs' packages: the clippy checks then compile
-#   against the same dependency derivations as the packages. The crates of
-#   such a nixpkgs then follow the `nixpkgs` input: an update of it that
-#   changes build-rust-crate or lib/systems/rustc-target-env.nix rebuilds
-#   them all, and one that no longer fits the older nixpkgs fails their
-#   evaluation (check rust-crate2nix-stable).
+# - pkgs.buildRustCrate, which crate2nix's Cargo.nix uses: crate2nix's
+#   buildRustCrate (its copy of nixpkgs' build-rust-crate, at the
+#   `crate2nix` input) with the given nixpkgs' packages, in place of
+#   nixpkgs' own: it evaluates faster and has clippy-driver (`useClippy`)
+#   on every nixpkgs, so the clippy checks compile against the same
+#   dependency derivations as the packages. Builds with the overlay's
+#   toolchain, compiles the repository's own crates with
+#   pkgs.rustLocalCrateSettings, and every crate without bitcode in its
+#   rlib unless pkgs.rustEmbedBitcode (on with LTO). An update of the
+#   `crate2nix` input that changes its copy rebuilds all crates; on an
+#   older nixpkgs, one of lib/systems/rustc-target-env.nix in the
+#   `nixpkgs` input too (check rust-crate2nix-stable).
 # - pkgs.buildRustCrateForProfiles: the same buildRustCrate (toolchain,
 #   clippy, docs-free sources of local crates) without the settings above:
 #   no rustLocalCrateSettings and no `-C embed-bitcode=no` of its own. For
@@ -44,7 +44,7 @@
 #   binaries (./rust-build-dir-hook.sh), so that a build with and one without
 #   Nix's sandbox give the same bytes. For cargo builds with a toolchain of
 #   their own: add it to nativeBuildInputs. buildRustCrate maps it to / by
-#   itself (nixpkgs' build-crate.nix).
+#   itself (build-rust-crate's build-crate.nix).
 #
 # nixpkgs' own rustc and rustPlatform stay: replacing them would rebuild
 # every Rust package of nixpkgs instead of taking it from the binary cache.
@@ -114,27 +114,24 @@ let
       buildRustCrate (crate // lib.optionalAttrs (isLocal crate) { src = withoutDocs crate.src; });
     override = overrideArgs: withDocsFreeSources (buildRustCrate.override overrideArgs);
   };
-  # nixpkgs' buildRustCrate unless it lacks clippy-driver (`useClippy`,
-  # nixpkgs 26.11): then the build-rust-crate of the `nixpkgs` input, called
-  # with the given nixpkgs' packages as pkgs/top-level/all-packages.nix does
-  # (its rustc and cargo do not matter: the overlay replaces both).
-  hasClippy = buildRustCrate: lib.functionArgs buildRustCrate.override ? clippy;
+  # crate2nix's buildRustCrate (its copy of nixpkgs' build-rust-crate, at
+  # the `crate2nix` input), called with the given nixpkgs' packages. It
+  # evaluates faster than nixpkgs' and builds the same on every nixpkgs,
+  # with clippy-driver (`useClippy`); its rustc and cargo do not matter:
+  # the overlay replaces both.
+  buildRustCrateOfCrate2nix = import "${inputs.crate2nix}/nix/build-rust-crate" { };
   buildRustCrateWithClippy =
-    final: prev:
-    if hasClippy prev.buildRustCrate then
-      prev.buildRustCrate
+    final: _prev:
+    let
+      buildRustCrate = buildRustCrateOfCrate2nix.buildRustCrateForPkgs final;
+      inherit (final.stdenv) hostPlatform;
+    in
+    if hostPlatform.rust.platform ? env then
+      buildRustCrate
     else
-      let
-        stdenv = withTargetEnv (
-          if final.stdenv.hostPlatform.libc == null then final.stdenvNoCC else final.stdenv
-        );
-        newer = final.callPackage "${inputs.nixpkgs}/pkgs/build-support/rust/build-rust-crate" {
-          inherit stdenv;
-        };
-      in
-      assert lib.assertMsg (hasClippy newer)
-        "overlays.rust: neither the given nixpkgs nor the conventions' `nixpkgs` input has buildRustCrate with clippy-driver (`useClippy`, nixpkgs 26.11 and later)";
-      newer;
+      buildRustCrate.override {
+        stdenv = withTargetEnv (if hostPlatform.libc == null then final.stdenvNoCC else final.stdenv);
+      };
   # That build-rust-crate sets `CARGO_CFG_TARGET_ENV` from the platform's
   # `rust.platform.env` (Rust's `target_env`), which an older nixpkgs' lib
   # lacks: the value the `nixpkgs` input's lib gives it. The build
@@ -594,8 +591,9 @@ in
           lockFile = staleLock;
         }).cargoNixCurrent.drvPath
       );
-      # The fixture on the stable nixpkgs (`nixpkgs-stable`), whose
-      # buildRustCrate may have no clippy of its own.
+      # The fixture on the stable nixpkgs (`nixpkgs-stable`): crate2nix's
+      # buildRustCrate with an older nixpkgs' packages and lib (the
+      # overlay's `rust.platform.env`).
       stablePkgs =
         inputs.nixpkgs-stable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.extend
           inputs.self.overlays.rust;
