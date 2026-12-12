@@ -85,7 +85,10 @@ commands cannot. Problems are reported on stderr and do not fail the hook.
 The `jj` feature of the Nix dev shell runs `conventions claude-sandbox` on
 entering the shell too, for workspaces made later and for sessions without
 the hook. From a sandboxed command the write is denied; it then prints one
-line and leaves it to the hook.
+line and leaves it to the hook. Where commands run in a sandbox other than
+Claude Code's, they need none of these settings: set
+`CONVENTIONS_CLAUDE_SANDBOX=0`. The shell then skips the step, and
+`conventions claude-sandbox` (also from `sync`) changes nothing.
 
 Requirements: Nix, and read access to the conventions repository (git
 credentials locally; repository access in cloud sessions).
