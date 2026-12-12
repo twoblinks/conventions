@@ -449,9 +449,10 @@ let
     "-C overflow-checks=on"
   ];
   # The members' test builds, not clippy's (its opt-level 0 comes before
-  # these flags): opt-level 1 halves the compile of a large test harness
-  # against 3. Dependencies keep the packages' opt-level and are shared
-  # with them. pkgs.rustLocalCrateSettings' optLevel, when set, wins.
+  # these flags): opt-level 1 compiles a large test harness much faster
+  # than 3. It also replaces a member's own profile opt-level. Dependencies
+  # keep the packages' opt-level and are shared with them.
+  # pkgs.rustLocalCrateSettings' optLevel, when set, wins.
   testOptLevel = "-C opt-level=1";
   testOverrides = withRepository ownTestOverrides;
   ownTestOverrides =
