@@ -1,5 +1,6 @@
 # Dev shell of this repo. The `conventions` tool is developed with cargo in
 # tools/, so the packaged command is off here; tofu-sops with uv.
+{ inputs, ... }:
 {
   perSystem =
     {
@@ -27,17 +28,16 @@
       # The Python here is ty-clean: `just lint` type-checks it too.
       conventions.just.python.lint = [ "ruff check . && ruff format --check . && ty check" ];
       devshell.packages = [
-        # `crate2nix generate` after a change to Cargo.lock (crate2nix.sh).
-        # Pinned here rather than as a flake input, which would lock
-        # crate2nix's own inputs too. TODO: back to pkgs.crate2nix once
-        # nixpkgs ships a crate2nix release whose Cargo.nix takes
-        # `featureUnification`.
+        # `crate2nix generate` after a change to Cargo.lock (crate2nix.sh),
+        # at the revision of the `crate2nix` input, whose config library
+        # the generated Cargo.nix takes. Run as crate2nix's flake at that
+        # revision, built on first use.
         (pkgs.writeShellApplication {
           name = "crate2nix";
           text =
             builtins.replaceStrings
               [ "@ref@" ]
-              [ (lib.escapeShellArg "github:nix-community/crate2nix/b887158137f491646efdf391dd8578c1460924c5") ]
+              [ (lib.escapeShellArg "github:nix-community/crate2nix/${inputs.crate2nix.rev}") ]
               (builtins.readFile ./crate2nix.sh);
         })
         # For the conventions tool's tests.

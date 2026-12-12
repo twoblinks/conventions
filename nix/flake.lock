@@ -29,6 +29,23 @@
         "type": "github"
       }
     },
+    "crate2nix": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796994803,
+        "narHash": "sha256-1PuJkRsAsOmDCLbcQmkNBulDYTEkrGcvgLowzhr+dAc=",
+        "ref": "refs/heads/master",
+        "rev": "f6da56ef7604c89b4ca31db460ff0ec76c71e71f",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/nix-community/crate2nix"
+      },
+      "original": {
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/nix-community/crate2nix"
+      }
+    },
     "fenix": {
       "inputs": {
         "nixpkgs": [
@@ -130,6 +147,7 @@
     },
     "root": {
       "inputs": {
+        "crate2nix": "crate2nix",
         "fenix": "fenix",
         "flake-parts": "flake-parts",
         "llm-agents": "llm-agents",
