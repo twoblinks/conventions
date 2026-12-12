@@ -39,7 +39,10 @@
 #   Rust packages we build ourselves with cargo. Its cargoSetupHook brings
 #   pkgs.rustBuildDirHook.
 # - pkgs.defaultCrateOverrides: nixpkgs' with fixes for registry crates
-#   that do not build reproducibly (crateFixes below).
+#   that do not build reproducibly (crateFixes below), and with the
+#   overlay's cargo where one names nixpkgs' (proc-macro-crate patches in
+#   the path of `buildPackages.cargo`), so that building the crates does
+#   not also fetch or build nixpkgs' rustc and cargo.
 # - pkgs.rustBuildDirHook: maps the build directory to /build in the
 #   binaries (./rust-build-dir-hook.sh), so that a build with and one without
 #   Nix's sandbox give the same bytes. For cargo builds with a toolchain of
@@ -194,6 +197,25 @@ let
         '';
       };
   };
+  # pkgs.defaultCrateOverrides: nixpkgs' with the overlay's cargo as
+  # `buildPackages.cargo`, the only Rust tool they name, and crateFixes.
+  crateOverrides =
+    final: prev:
+    let
+      nixpkgs = prev.defaultCrateOverrides.override {
+        buildPackages = final.buildPackages // {
+          cargo = final.buildPackages.rustToolchain;
+        };
+      };
+    in
+    nixpkgs
+    // lib.mapAttrs (
+      name: fix: attrs:
+      let
+        base = (nixpkgs.${name} or (_: { })) attrs;
+      in
+      base // fix (attrs // base)
+    ) crateFixes;
   toolchain =
     final: components:
     final.callPackage ../flake-modules/rust-toolchain.nix {
@@ -240,15 +262,7 @@ in
     # Codegen units, opt-level, LTO and bitcode come from the profile that
     # Cargo.nix applies; buildRustCrate's own defaults stay below them.
     buildRustCrateForProfiles = withDocsFreeSources (toolchainBuildRustCrate final prev);
-    defaultCrateOverrides =
-      prev.defaultCrateOverrides
-      // lib.mapAttrs (
-        name: fix: attrs:
-        let
-          base = (prev.defaultCrateOverrides.${name} or (_: { })) attrs;
-        in
-        base // fix (attrs // base)
-      ) crateFixes;
+    defaultCrateOverrides = crateOverrides final prev;
     rustBuildDirHook = final.makeSetupHook { name = "rust-build-dir-hook"; } ./rust-build-dir-hook.sh;
     rustToolchainPlatform =
       (final.makeRustPlatform {
@@ -715,7 +729,8 @@ in
       '';
 
       # The overlay's rustc is the dev shell's, buildRustCrate builds with it
-      # and applies the local settings to local crates only.
+      # and applies the local settings to local crates only; the crate
+      # overrides take its cargo, not nixpkgs'.
       checks.rust-overlay =
         assert lib.assertMsg (lib.elem rustPkgs.rustToolchain hello.nativeBuildInputs)
           "overlays.rust: buildRustCrate does not use pkgs.rustToolchain";
@@ -726,6 +741,11 @@ in
           rustPkgs.rustToolchainPlatform.rust.rustc == rustPkgs.rustToolchain
         ) "overlays.rust: rustToolchainPlatform does not use pkgs.rustToolchain";
         assert lib.assertMsg mapsBuildDir "overlays.rust: a build does not map the build directory";
+        assert lib.assertMsg (lib.hasInfix
+          # hasInfix makes a regex of it, which may not refer to a store path.
+          (builtins.unsafeDiscardStringContext "${lib.getBin rustPkgs.buildPackages.rustToolchain}/bin/cargo")
+          (rustPkgs.defaultCrateOverrides.proc-macro-crate { version = "3.5.0"; }).postPatch or ""
+        ) "overlays.rust: defaultCrateOverrides.proc-macro-crate does not use pkgs.rustToolchain's cargo";
         rustPkgs.runCommand "rust-overlay" { } ''
           want=$(${config.conventions.rust.toolchain}/bin/rustc --version)
           have=$(${rustPkgs.rustToolchain}/bin/rustc --version)
