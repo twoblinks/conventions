@@ -569,6 +569,13 @@ in
         (lib.findFirst (dep: dep.crateName == "y") null unification.members.one.buildDependencies)
         .crateFeatures;
       has = infix: drv: lib.hasInfix infix drv.buildPhase;
+      # The `-C opt-level` rustc takes (the last), or null.
+      lastOptLevel =
+        drv:
+        let
+          matches = lib.filter lib.isList (builtins.split "-C opt-level=([0-3sz])" drv.buildPhase);
+        in
+        if matches == [ ] then null else lib.head (lib.last matches);
       staleLock = builtins.toFile "Cargo.lock" ''
         version = 4
 
@@ -930,7 +937,7 @@ in
           && has "-W clippy::pedantic" helloClippy
           && has "-D unsafe_code" helloClippy
           && has "-C debug-assertions=on" helloClippy
-          && has "-C opt-level=0" helloClippy
+          && lastOptLevel helloClippy == "0"
           && helloClippy.capLints == "forbid"
           && lib.elem rustPkgs.rustLintToolchain helloClippy.nativeBuildInputs
           && !has "clippy-driver" (greetOf helloClippy)
@@ -939,6 +946,11 @@ in
           && helloClippy.postConfigure == "\nexport CARGO_MANIFEST_DIR=${fixture.members.hello.src}\n"
           && !lib.hasInfix "CARGO_MANIFEST_DIR" (fixture.members.hello.postConfigure or "")
         ) "crate2nixWorkspace: the clippy derivation has the wrong flags";
+        assert lib.assertMsg (
+          lastOptLevel helloTest.testCrate == "1"
+          && has "-C debug-assertions=on" helloTest.testCrate
+          && lastOptLevel (depOf "fetched" helloTest.testCrate) != "1"
+        ) "crate2nixWorkspace: the member's test build is not at opt-level 1, or a dependency is";
         assert lib.assertMsg (
           has "rust_hello-0.1.0-test" helloTest
           && helloTest.buildInputs == [ pkgs.hello ]

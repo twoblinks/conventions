@@ -214,7 +214,9 @@ applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads 
 
 Tests and clippy build the members with the packages' release settings
 plus `-C debug-assertions=on -C overflow-checks=on`, what `cargo test`'s
-dev profile checks, and with `CARGO_MANIFEST_DIR` set to the crate's
+dev profile checks, the tests at `-C opt-level=1` (a large test harness
+compiles in half the time of opt-level 3; the dependencies keep the
+packages' opt-level and their builds), and with `CARGO_MANIFEST_DIR` set to the crate's
 source in the store: a test that reads a fixture through
 `env!("CARGO_MANIFEST_DIR")` finds it in the derivation that runs the
 tests, also without Nix's sandbox (the CI runners), where the build
@@ -496,9 +498,9 @@ with `flakeModules.rust` as `conventions.rust.workspace.applyCargoProfiles
   opt-level 3, where cargo uses opt-level 0. Overflow checks are on in
   every crate, dependencies included: arithmetic overflow panics.
 - No `-C strip`: nixpkgs' stdenv strips the binaries.
-- The tests and clippy append their flags (`-C debug-assertions=on -C
-  overflow-checks=on`, clippy's `-C opt-level=0`) after the profile's, so
-  theirs win.
+- The tests and clippy append their flags to the members (`-C
+  debug-assertions=on -C overflow-checks=on`, the tests' `-C opt-level=1`,
+  clippy's `-C opt-level=0`) after the profile's, so theirs win.
 - `checks` gains `cargo-profile`, which fails when `Cargo.toml`'s
   `[profile.release]`, or the one `Cargo.nix` was generated with, differs
   from the standard in one of its keys, and names them (other keys and

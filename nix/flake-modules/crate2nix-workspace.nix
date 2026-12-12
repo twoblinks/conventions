@@ -448,6 +448,11 @@ let
     "-C debug-assertions=on"
     "-C overflow-checks=on"
   ];
+  # The members' test builds, not clippy's (its opt-level 0 comes before
+  # these flags): opt-level 1 halves the compile of a large test harness
+  # against 3. Dependencies keep the packages' opt-level and are shared
+  # with them. pkgs.rustLocalCrateSettings' optLevel, when set, wins.
+  testOptLevel = "-C opt-level=1";
   testOverrides = withRepository ownTestOverrides;
   ownTestOverrides =
     let
@@ -471,7 +476,10 @@ let
       in
       overridden
       // {
-        extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ testFlags;
+        extraRustcOpts =
+          (crate.extraRustcOpts or [ ])
+          ++ testFlags
+          ++ lib.optional (!(crate.useClippy or false)) testOptLevel;
         postConfigure = (crate.postConfigure or "") + ''
 
           export CARGO_MANIFEST_DIR=${manifestDir}
@@ -560,9 +568,10 @@ let
           # Lints run before code generation, so opt-level 0 finds the
           # same, and no one runs what it builds: the optimizer would take
           # most of the time. rustc takes the last `-C opt-level`, after
-          # buildRustCrate's 3 and the profile's (`applyCargoProfiles`;
-          # without it, pkgs.rustLocalCrateSettings' optLevel, which
-          # rust-overlay.nix appends after these when it is set, wins).
+          # buildRustCrate's 3 and the profile's (`applyCargoProfiles`);
+          # the tests leave out their 1 (`testOptLevel`). Without the profiles,
+          # pkgs.rustLocalCrateSettings' optLevel, which rust-overlay.nix
+          # appends after these when it is set, wins.
           extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [
             "-D warnings"
             "-C opt-level=0"
