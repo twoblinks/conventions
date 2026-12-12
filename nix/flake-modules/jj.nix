@@ -4,7 +4,8 @@
 # without `.git` becomes colocated too. With the `conventions` command
 # (built on first use, run-stub.nix), it also adds the jj repository's
 # paths to Claude Code's sandbox settings (`conventions claude-sandbox`,
-# docs/including.md). `asession` comes with
+# docs/including.md), except with CONVENTIONS_CLAUDE_SANDBOX=0. `asession`
+# comes with
 # the jj modules (nix/jj), not here: an older shell would keep the store path
 # of a dev shell that is gone.
 {
@@ -39,7 +40,7 @@ in
           };
         claudeSandbox = {
           enable =
-            lib.mkEnableOption "on entering the dev shell, `conventions claude-sandbox`: the jj repository's paths in `.claude/settings.local.json`, so that jj works in Claude Code's Bash sandbox"
+            lib.mkEnableOption "on entering the dev shell, `conventions claude-sandbox`: the jj repository's paths in `.claude/settings.local.json`, so that jj works in Claude Code's Bash sandbox; skipped when CONVENTIONS_CLAUDE_SANDBOX is 0"
             // {
               default = true;
             };
@@ -63,6 +64,7 @@ in
       pkgs,
       system,
       moduleCheck,
+      moduleFlake,
       ...
     }:
     let
@@ -70,6 +72,20 @@ in
       # The check runs the built command: a stub cannot `nix run` in the
       # sandbox.
       builtConventions = conventions.packages.${system}.conventions or null;
+      # The shell hook of this module alone, with a `conventions` that
+      # records its calls, to source in the check.
+      hookShell =
+        pkgs.writeText "jj-shell-hook"
+          (moduleFlake {
+            name = "jj-hook";
+            modules = [ module ];
+            config.perSystem.conventions.jj = {
+              colocate = false;
+              claudeSandbox.package = pkgs.writeShellScriptBin "conventions" ''
+                echo "$*" >> "$TMPDIR/hook-calls"
+              '';
+            };
+          }).devShells.${system}.default.shellHook;
       # Only in the workspace root, not in CI. A git checkout without jj
       # (a git worktree has a `.git` file instead and stays as it is) becomes
       # a colocated jj repository. A jj workspace without `.git` (made by jj
@@ -114,13 +130,15 @@ in
         cfg.package
         colocate
       ];
-      # Colocating first: it may create `.jj`. Not in CI, like jj-colocate.
+      # Colocating first: it may create `.jj`. Not in CI, like jj-colocate,
+      # nor with CONVENTIONS_CLAUDE_SANDBOX=0: commands that run in a sandbox
+      # other than Claude Code's need none of these settings.
       devshell.shellHook = lib.mkMerge [
         (lib.mkIf cfg.colocate ''
           jj-colocate || echo "jj-colocate failed" >&2
         '')
         (lib.mkIf (sandbox.enable && sandbox.package != null) ''
-          if [ -z "''${CI-}" ]; then
+          if [ -z "''${CI-}" ] && [ "''${CONVENTIONS_CLAUDE_SANDBOX-}" != 0 ]; then
             ${claudeSandbox} claude-sandbox || echo "conventions claude-sandbox failed" >&2
           fi
         '')
@@ -177,7 +195,34 @@ in
             # Ignored: not part of the change.
             jj diff --name-only > "$TMPDIR/changed"
             if grep claude "$TMPDIR/changed"; then exit 1; fi
+
+            # Opted out, in a workspace that needs the settings: nothing
+            # written, one line that says why.
+            cd "$(mktemp -d)"
+            jj git init --no-colocate main 2> /dev/null
+            cd main
+            jj workspace add --quiet ../second
+            cd ../second
+            CONVENTIONS_CLAUDE_SANDBOX=0 "$claudeSandbox" claude-sandbox 2> "$TMPDIR/off"
+            [ ! -e .claude ]
+            [ "$(wc -l < "$TMPDIR/off")" -eq 1 ]
+            grep -q CONVENTIONS_CLAUDE_SANDBOX=0 "$TMPDIR/off"
+            CONVENTIONS_CLAUDE_SANDBOX=1 "$claudeSandbox" claude-sandbox 2> /dev/null
+            [ -f .claude/settings.local.json ]
           ''}
+
+          # The shell hook runs `conventions claude-sandbox`, except with
+          # CONVENTIONS_CLAUDE_SANDBOX=0 or in CI.
+          cd "$(mktemp -d)"
+          hook=${hookShell}
+          (unset CI CONVENTIONS_CLAUDE_SANDBOX; . "$hook")
+          [ "$(cat "$TMPDIR/hook-calls")" = claude-sandbox ]
+          (unset CI; CONVENTIONS_CLAUDE_SANDBOX=1; . "$hook")
+          [ "$(wc -l < "$TMPDIR/hook-calls")" -eq 2 ]
+          (unset CI; CONVENTIONS_CLAUDE_SANDBOX=0; . "$hook")
+          (CI=true; unset CONVENTIONS_CLAUDE_SANDBOX; . "$hook")
+          [ "$(wc -l < "$TMPDIR/hook-calls")" -eq 2 ]
+
           export CI=true
           cd "$(mktemp -d)"
           ${lib.getExe pkgs.git} init --quiet .

@@ -6,6 +6,8 @@ mod repo;
 mod sandbox;
 mod sync;
 
+use std::ffi::OsStr;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -47,7 +49,8 @@ enum Command {
         source: Source,
     },
     /// Let Claude Code's Bash sandbox run jj: add the paths of the jj
-    /// repository to `.claude/settings.local.json`. Does nothing outside jj.
+    /// repository to `.claude/settings.local.json`. Does nothing outside jj,
+    /// or when the environment variable `CONVENTIONS_CLAUDE_SANDBOX` is `0`.
     ClaudeSandbox,
 }
 
@@ -99,7 +102,9 @@ fn main() -> ExitCode {
             }
             out
         }
-        Command::ClaudeSandbox => claude_sandbox(project).map(|()| String::new()),
+        Command::ClaudeSandbox => {
+            claude_sandbox(project, OnOptOut::Explain).map(|()| String::new())
+        }
         Command::Init {
             skip_if_env,
             source,
@@ -126,7 +131,7 @@ fn main() -> ExitCode {
 /// sandbox, so the settings can be written here also when Bash cannot.
 /// Problems are reported, not fatal: the conventions are linked already.
 fn claude_session_start(project: &Path) {
-    if let Err(e) = claude_sandbox(project) {
+    if let Err(e) = claude_sandbox(project, OnOptOut::Quiet) {
         eprintln!("conventions: {}: {e}", sandbox::SETTINGS);
     }
     let Some(env_file) = std::env::var_os("CLAUDE_ENV_FILE").filter(|f| !f.is_empty()) else {
@@ -137,17 +142,66 @@ fn claude_session_start(project: &Path) {
     }
 }
 
-fn claude_sandbox(project: &Path) -> std::io::Result<()> {
+/// Set to `0` where commands do not run in Claude Code's Bash sandbox (e.g.
+/// in a sandbox of their own): `claude-sandbox` then does nothing.
+const SANDBOX_OPT_OUT: &str = "CONVENTIONS_CLAUDE_SANDBOX";
+
+fn sandbox_opted_out(value: Option<&OsStr>) -> bool {
+    value.is_some_and(|v| v == "0")
+}
+
+/// What `claude-sandbox` does when [`SANDBOX_OPT_OUT`] turns it off.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OnOptOut {
+    /// Run as `conventions claude-sandbox`: one line that says why.
+    Explain,
+    /// From the session start hook: nothing.
+    Quiet,
+}
+
+fn claude_sandbox(project: &Path, on_opt_out: OnOptOut) -> std::io::Result<()> {
+    claude_sandbox_with(
+        project,
+        std::env::var_os(SANDBOX_OPT_OUT).as_deref(),
+        on_opt_out,
+        &mut std::io::stderr(),
+    )
+}
+
+/// `opt_out`: the value of [`SANDBOX_OPT_OUT`]. Messages go to `err`.
+fn claude_sandbox_with(
+    project: &Path,
+    opt_out: Option<&OsStr>,
+    on_opt_out: OnOptOut,
+    err: &mut dyn Write,
+) -> std::io::Result<()> {
+    if sandbox_opted_out(opt_out) {
+        if on_opt_out == OnOptOut::Explain {
+            writeln!(
+                err,
+                "conventions: {SANDBOX_OPT_OUT}=0, not changing {}",
+                sandbox::SETTINGS
+            )?;
+        }
+        return Ok(());
+    }
     match sandbox::run(project)? {
         sandbox::Outcome::Written => {
-            eprintln!("conventions: added the jj paths to {}", sandbox::SETTINGS);
+            writeln!(
+                err,
+                "conventions: added the jj paths to {}",
+                sandbox::SETTINGS
+            )?;
         }
-        // From a sandboxed command; the session start hook writes it.
-        sandbox::Outcome::Denied => eprintln!(
-            "conventions: not allowed to write {} here, the Claude Code \
-             session start hook does",
+        // From a sandboxed command, often Claude Code's own; its session
+        // start hook writes the settings.
+        sandbox::Outcome::Denied => writeln!(
+            err,
+            "conventions: not allowed to write {} from this command; Claude \
+             Code's session start hook writes it (in another sandbox, \
+             {SANDBOX_OPT_OUT}=0 skips this step)",
             sandbox::SETTINGS
-        ),
+        )?,
         sandbox::Outcome::NoJj | sandbox::Outcome::Unchanged => {}
     }
     Ok(())
@@ -160,6 +214,52 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from(std::iter::once("conventions").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn sandbox_opt_out_only_for_zero() {
+        assert!(sandbox_opted_out(Some(OsStr::new("0"))));
+        for value in ["", "1", "false", "no", " 0", "00"] {
+            assert!(!sandbox_opted_out(Some(OsStr::new(value))), "{value:?}");
+        }
+        assert!(!sandbox_opted_out(None));
+    }
+
+    /// A secondary jj workspace, which needs the settings.
+    fn second_workspace(dir: &Path) -> PathBuf {
+        use crate::repo::tests::run as cmd;
+        let main = dir.join("main");
+        std::fs::create_dir(&main).unwrap();
+        cmd(&main, "jj", &["git", "init", "--colocate"]);
+        cmd(&main, "jj", &["workspace", "add", "../second"]);
+        dir.join("second")
+    }
+
+    fn run_claude_sandbox(project: &Path, opt_out: Option<&str>, on_opt_out: OnOptOut) -> String {
+        let mut err = Vec::new();
+        claude_sandbox_with(project, opt_out.map(OsStr::new), on_opt_out, &mut err).unwrap();
+        String::from_utf8(err).unwrap()
+    }
+
+    #[test]
+    fn opted_out_claude_sandbox_writes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let second = second_workspace(tmp.path());
+        let settings = second.join(sandbox::SETTINGS);
+
+        // The session start hook: not a word.
+        assert_eq!(run_claude_sandbox(&second, Some("0"), OnOptOut::Quiet), "");
+        assert!(!settings.exists());
+        // By hand: one line that says why.
+        assert_eq!(
+            run_claude_sandbox(&second, Some("0"), OnOptOut::Explain),
+            "conventions: CONVENTIONS_CLAUDE_SANDBOX=0, not changing .claude/settings.local.json\n"
+        );
+        assert!(!settings.exists());
+        // Any other value writes them.
+        let err = run_claude_sandbox(&second, Some("1"), OnOptOut::Quiet);
+        assert!(err.contains("added the jj paths"), "{err}");
+        assert!(settings.exists());
     }
 
     #[test]
