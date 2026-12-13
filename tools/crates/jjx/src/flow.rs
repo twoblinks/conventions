@@ -85,30 +85,7 @@ pub(crate) fn pr(tools: &Tools, name: Option<&str>, gh_args: &[String]) -> Resul
     let target = pushable(tools)?;
     let trunk = trunk_name(tools)?;
     let repo = github_repo(tools)?;
-    let (name, moved) = if let Some(name) = name {
-        (name.to_owned(), false)
-    } else {
-        match own_bookmarks(tools, &target, &trunk)?.as_slice() {
-            [] => (
-                format!(
-                    "{}{}",
-                    branch_prefix(tools),
-                    log(tools, &target, r#""push-" ++ change_id.short()"#)?
-                ),
-                false,
-            ),
-            [one] => (
-                one.clone(),
-                !resolves(tools, &format!("{target} & {}", quote(one))),
-            ),
-            several => {
-                return Err(format!(
-                    "several bookmarks below the change ({}); pick one: jj pr -b <name>",
-                    several.join(", ")
-                ));
-            }
-        }
-    };
+    let (name, moved) = pr_bookmark(tools, &target, &trunk, name)?;
     if let Some(url) = open_pr(tools, &repo, &name)? {
         if moved {
             eprintln!("jjx: {}", joins_open_pr(&name, &url, &branch_prefix(tools)));
@@ -121,6 +98,12 @@ pub(crate) fn pr(tools: &Tools, name: Option<&str>, gh_args: &[String]) -> Resul
     // Before the push: a base that cannot be used leaves nothing behind.
     let base = base_arg(gh_args);
     let (base, range) = if let Some(base) = base {
+        if resolves(
+            tools,
+            &format!("::{target}- & bookmarks(exact:{})", quote(&base)),
+        ) {
+            same_on_origin(tools, &base)?;
+        }
         let on_origin = at_origin(&base);
         let from = if resolves(tools, &on_origin) {
             on_origin
@@ -129,12 +112,7 @@ pub(crate) fn pr(tools: &Tools, name: Option<&str>, gh_args: &[String]) -> Resul
         };
         (None, format!("{from}..{target}"))
     } else if let Some(below) = branch_below(tools, &repo, &target, &name, &trunk)? {
-        if !resolves(tools, &format!("{} & {}", quote(&below), at_origin(&below))) {
-            return Err(format!(
-                "bookmark {below}, the base of the pull request, differs from origin's: the \
-                 pull request would show its changes too. Push it first: jj git push -b {below}"
-            ));
-        }
+        same_on_origin(tools, &below)?;
         let range = format!("{}..{target}", quote(&below));
         (Some(below), range)
     } else {
@@ -157,6 +135,51 @@ pub(crate) fn pr(tools: &Tools, name: Option<&str>, gh_args: &[String]) -> Resul
     args.extend(gh_args.iter().map(String::as_str));
     print!("{}", tools.gh(&args)?);
     Ok(())
+}
+
+/// The bookmark that `jj pr` pushes, and whether that moves a bookmark up
+/// that the user did not name: `name`, else the closest bookmark below
+/// `target`, else a new one.
+fn pr_bookmark(
+    tools: &Tools,
+    target: &str,
+    trunk: &str,
+    name: Option<&str>,
+) -> Result<(String, bool), String> {
+    if let Some(name) = name {
+        return Ok((name.to_owned(), false));
+    }
+    match own_bookmarks(tools, target, trunk)?.as_slice() {
+        [] => Ok((
+            format!(
+                "{}{}",
+                branch_prefix(tools),
+                log(tools, target, r#""push-" ++ change_id.short()"#)?
+            ),
+            false,
+        )),
+        [one] => Ok((
+            one.clone(),
+            !resolves(tools, &format!("{target} & {}", quote(one))),
+        )),
+        several => Err(format!(
+            "several bookmarks below the change ({}); pick one: jj pr -b <name>",
+            several.join(", ")
+        )),
+    }
+}
+
+/// Refuses `base`, a bookmark below the change, as a pull request's base
+/// when it is not what origin has: the pull request would show the
+/// changes below it too, and take its title from them.
+fn same_on_origin(tools: &Tools, base: &str) -> Result<(), String> {
+    if resolves(tools, &format!("{} & {}", quote(base), at_origin(base))) {
+        return Ok(());
+    }
+    Err(format!(
+        "bookmark {base}, the base of the pull request, differs from origin's: the \
+         pull request would show its changes too. Push it first: jj git push -b {base}"
+    ))
 }
 
 /// The base that the arguments for `gh pr create` name: `--base` or `-B`,

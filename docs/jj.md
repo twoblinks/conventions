@@ -48,7 +48,10 @@ from, else trunk. Title and body come from the descriptions; further
 arguments go to `gh pr create` (`jj pr --draft`). With `--base` or `-B`
 among them, that is the base. `-b name` is the bookmark also after those;
 after `--` everything goes to gh, whose own `-b` is the body (`jj pr -- -b
-text`). More changes on top: `jj push`, or `jj pr` again. Both move the
+text`). `jj pr` reads every argument that starts with `-b` as its bookmark
+and, also after `--`, every one that starts with `-B` as the base: give gh
+a value that starts so in one argument with its option (`jj pr
+--title="-bump x"`). More changes on top: `jj push`, or `jj pr` again. Both move the
 bookmark up, so the changes go into the open pull request; `jj pr` says so
 before it pushes and prints the pull request.
 

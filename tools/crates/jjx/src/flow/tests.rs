@@ -383,7 +383,7 @@ fn pr_base_without_open_pull_request_below_is_trunk() {
     on(&w.tools, None).unwrap();
     w.change("b", "Add b");
     w.jj(&["bookmark", "create", "local", "-r", "@-"]);
-    // Pushed, its pull request merged by squashing: still on origin.
+    // Pushed, without a pull request.
     push(&w.tools, Some("merged")).unwrap();
     w.change("c", "Add c");
     pr(&w.tools, Some("feat"), &[]).unwrap();
@@ -414,6 +414,53 @@ fn pr_refuses_a_base_that_differs_from_origin() {
         "{args}"
     );
     assert_eq!(f.origin_log("first"), ["Add b, reworded", "init"]);
+}
+
+#[test]
+fn pr_refuses_a_given_base_that_differs_from_origin() {
+    let f = Fixture::new();
+    let w = on_open_pull_request(&f);
+    w.jj(&["describe", "-r", "first", "-m", "Add b, reworded"]);
+    let gh_args = ["--base", "first"].map(str::to_owned);
+    assert_eq!(
+        pr(&w.tools, Some("second"), &gh_args).unwrap_err(),
+        "bookmark first, the base of the pull request, differs from origin's: the pull \
+         request would show its changes too. Push it first: jj git push -b first"
+    );
+    assert_eq!(f.gh_args("pr", "create"), "");
+    assert!(!resolves(&w.tools, "second@origin"));
+
+    w.jj(&["git", "push", "-b", "first"]);
+    pr(&w.tools, Some("second"), &gh_args).unwrap();
+    let args = f.gh_args("pr", "create");
+    assert!(
+        args.contains("--head\nsecond\n--title\nAdd c\n--body\n\n--base\nfirst\n"),
+        "{args}"
+    );
+}
+
+#[test]
+fn pr_bookmark_moves_only_with_changes_on_top() {
+    let f = Fixture::new();
+    let w = f.clone("w");
+    let bookmark = |name| {
+        let target = pushable(&w.tools).unwrap();
+        pr_bookmark(&w.tools, &target, "main", name).unwrap()
+    };
+    on(&w.tools, None).unwrap();
+    w.change("b", "Add b");
+    // A new bookmark, generated or named, moves none.
+    assert!(matches!(bookmark(None), (name, false) if name.starts_with("push-")));
+    assert_eq!(bookmark(Some("feat")), ("feat".to_owned(), false));
+    pr(&w.tools, Some("feat"), &[]).unwrap();
+    // Nothing new: `jj pr` again has nothing to say.
+    assert_eq!(bookmark(None), ("feat".to_owned(), false));
+    // A change on top: it moves `feat`, which the notice is for. Not when
+    // the bookmark is named.
+    w.change("c", "Add c");
+    assert_eq!(bookmark(None), ("feat".to_owned(), true));
+    assert_eq!(bookmark(Some("feat")), ("feat".to_owned(), false));
+    assert_eq!(bookmark(Some("other")), ("other".to_owned(), false));
 }
 
 #[test]
