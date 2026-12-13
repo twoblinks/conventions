@@ -951,7 +951,7 @@ in
         assert lib.assertMsg (
           helloClippy.name == "rust_hello-0.1.0-clippy"
           && has ''RUSTC_DRIVER="clippy-driver"'' helloClippy
-          && lib.hasInfix "export RUSTC_DRIVER" helloClippy.preBuild
+          && has "CAP_LINTS RUSTC_DRIVER" helloClippy
           && has "\\tbuild_bin_test \"%s\"" helloClippy
           && !has "\\tbuild_bin_test \"%s\"" fixture.members.hello
           && has "-D warnings" helloClippy
@@ -1206,7 +1206,7 @@ in
           && has ''RUSTC_DRIVER="clippy-driver"'' stableClippy
           && has "\\tbuild_bin_test \"%s\"" stableClippy
           && !has "\\tbuild_bin_test \"%s\"" stableFixture.members.hello
-          && lib.hasInfix "export RUSTC_DRIVER" stableClippy.preBuild
+          && has "CAP_LINTS RUSTC_DRIVER" stableClippy
           && stableClippy.stdenv == stablePkgs.stdenv
           && stableFixture.members.hello.stdenv == stablePkgs.stdenv
           && (greetOf stableFixture.members.hello).drvPath == (greetOf stableClippy).drvPath

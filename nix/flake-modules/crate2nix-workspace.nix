@@ -625,17 +625,7 @@ let
             runTests = true;
           }).crates.${packageId};
     in
-    crate.overrideAttrs (old: {
-      # build-crate.nix compiles the binaries (with `buildTests`, their
-      # unit tests) in subshells of make, which see only exported
-      # variables; nixpkgs' does not export its RUSTC_DRIVER, so they
-      # would compile with rustc. crate2nix's (the overlay's) exports it
-      # itself: this export is redundant there (TODO: remove it, and the
-      # checks' assertions on it). Its assignment after preBuild keeps the
-      # export. On the derivation, so that an override of preBuild in
-      # `crateOverrides` keeps it.
-      preBuild = (old.preBuild or "") + "\nexport RUSTC_DRIVER\n";
-    });
+    crate;
 
   # The hashes of the git dependencies, for vendoring them (`lint`): from
   # crate2nix's crate-hashes.json, named `<name>-<version>` as
