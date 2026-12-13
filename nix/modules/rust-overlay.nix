@@ -174,6 +174,11 @@ let
       cargo = final.rustToolchain;
       # clippy-driver for `useClippy`, with the toolchain's sysroot.
       clippy = final.rustLintToolchain;
+      # Build scripts get CARGO_CFG_TARGET_HAS_ATOMIC and
+      # CARGO_CFG_TARGET_FEATURE from `rustc --print cfg`, as with cargo.
+      # Cargo.nix picks dependencies under `cfg(target_has_atomic = ...)`
+      # like cargo, so a build script that reads them (wgpu's) must agree.
+      defaultTargetCfgFromRustc = true;
     };
   # Fixes for registry crates whose builds are not reproducible, merged into
   # pkgs.defaultCrateOverrides (a workspace's `crateOverrides` for the same
@@ -322,6 +327,25 @@ in
         crateName = "hello";
         version = "0.1.0";
         src = rustPkgs.writeTextDir "src/main.rs" "fn main() {}";
+      };
+      # A build script that needs the target's atomics and features, as
+      # cargo gives them.
+      targetCfg = rustPkgs.buildRustCrate {
+        crateName = "target-cfg";
+        version = "0.1.0";
+        build = "build.rs";
+        src = rustPkgs.runCommand "target-cfg-src" { } ''
+          mkdir -p $out/src
+          echo 'fn main() {}' > $out/src/main.rs
+          cat > $out/build.rs <<'EOF'
+          fn main() {
+              let atomics = std::env::var("CARGO_CFG_TARGET_HAS_ATOMIC").unwrap();
+              assert!(atomics.split(',').any(|a| a == "64"), "{atomics}");
+              let features = std::env::var("CARGO_CFG_TARGET_FEATURE").unwrap();
+              assert!(!features.is_empty());
+          }
+          EOF
+        '';
       };
       codegenUnits = drv: lib.hasInfix "-C codegen-units=16" drv.buildPhase;
       noBitcode = drv: lib.hasInfix "-C embed-bitcode=no" drv.buildPhase;
@@ -762,6 +786,7 @@ in
             exit 1
           fi
           ${hello}/bin/hello
+          ${targetCfg}/bin/target-cfg
           touch $out
         '';
 

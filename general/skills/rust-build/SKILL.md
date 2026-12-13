@@ -37,15 +37,13 @@ overlay of your own applied after it sets `rustTargets` (that changes
 `rustToolchain`, so every crate built with it rebuilds). A crate2nix
 workspace builds for such a target with a cross package set whose
 platform names the rustc target (`crossSystem.rust.rustcTarget`).
-buildRustCrate gives build scripts fewer `CARGO_CFG_*` variables than
-cargo (no atomics, no target features; export them in `preConfigure`
-from `rustc --print cfg --target <target>`), and tells them the target is
-`unix` (`CARGO_CFG_TARGET_FAMILY`, `CARGO_CFG_UNIX`) after
-`preConfigure`, where it cannot be corrected. The missing atomics matter
-for the host's builds too: Cargo.nix picks dependencies under
-`cfg(target_has_atomic = ...)` like cargo, so a build script that reads
-`CARGO_CFG_TARGET_HAS_ATOMIC` (wgpu's) must get it, or it takes code for
-a dependency that Cargo.nix left out.
+The overlay's buildRustCrate gives build scripts the target's atomics and
+features (`CARGO_CFG_TARGET_HAS_ATOMIC`, `CARGO_CFG_TARGET_FEATURE`) from
+`rustc --print cfg`, as cargo does (crate2nix's
+`defaultTargetCfgFromRustc`); they replace values a crate override
+exports in `preConfigure`. It tells build scripts the target is `unix`
+(`CARGO_CFG_TARGET_FAMILY`, `CARGO_CFG_UNIX`) after `preConfigure`, where
+it cannot be corrected.
 
 ## Linker
 
