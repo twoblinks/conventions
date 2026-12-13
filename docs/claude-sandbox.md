@@ -27,7 +27,9 @@ and delete only what the repository records as a workspace's root, with
 no other arguments for jj, where
 `jj workspace add` would take any path and option outside the sandbox.
 Not the aliases `jj wt` and `jj wr`: their shell function also runs
-`direnv allow` on the workspace's `.envrc` files.
+`direnv allow` on all of the workspace's `.envrc` files. `jjx wt` allows
+only those whose content direnv already allows in the default workspace.
+Like direnv, it does not check the files an `.envrc` loads.
 
 With the jj module, revision navigation (`jj new`, `jj edit`, `jj next`,
 `jj prev`), history rewrites (`jj rebase`, `jj abandon`, `jj absorb`,

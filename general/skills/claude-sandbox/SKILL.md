@@ -88,9 +88,13 @@ a call of its own (the session keeps the directory), or use absolute paths,
 `--manifest-path` and the file tools. `git -C` and `jj -R` also work, except
 before the excluded commands' words (above).
 
-`direnv allow` writes the protected allow list: use the supported permission
-mechanism to run it outside the sandbox, after reviewing the `.envrc`. Auto
-mode's classifier may refuse it; then ask the person.
+`jjx wt` runs `direnv allow` on each `.envrc` of the workspace whose
+content direnv already allows in the default workspace; it names the
+others.
+For those, `direnv allow` writes the protected allow list: use the
+supported permission mechanism to run it outside the sandbox, after
+reviewing the `.envrc`. Auto mode's classifier may refuse it; then ask the
+person.
 Allow each project's `.envrc` you use, including subprojects, separately;
 allow it again after it changes (rule `dev-environment`).
 

@@ -659,6 +659,7 @@ fn quote(s: &str) -> String {
     serde_json::Value::from(s).to_string()
 }
 
+mod direnv;
 mod workspaces;
 
 pub(crate) use workspaces::{wr, wt};
