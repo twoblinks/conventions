@@ -125,6 +125,11 @@ targets in HashMap order; 0.9 has the fix. A workspace's own
 `crateOverrides` for such a crate replace the fix: merge it in
 (`pkgs.defaultCrateOverrides.<crate> attrs // { ... }`).
 
+nixpkgs' overrides name one Rust tool, `buildPackages.cargo`
+(proc-macro-crate patches in its path); the overlay gives them its own
+cargo, so a build does not also fetch or build nixpkgs' rustc and cargo
+(check `rust-overlay`).
+
 ### Bitcode in rlibs (`rustEmbedBitcode`)
 
 Only LTO reads the bitcode in an rlib. Generic and `#[inline]` functions
