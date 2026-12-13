@@ -38,7 +38,8 @@
 # buildRustCrate reads `useClippy`, `clippy`, `rust` and `buildTests` from
 # the crate's own attributes, not from `crateOverrides` (crate2nix's
 # nix/build-rust-crate/vendored/default.nix, the defaults block), so the clippy variant
-# sets them through crate2nix's `buildRustCrateForPkgsFunc`, and takes the
+# sets them through a `buildRustCrateForPkgsFunc` of its own (newer
+# crate2nix takes it as the `buildRustCrate` of the graph's `context`), and takes the
 # graph with the dev-dependencies from `internal.buildCrateInGraph` or
 # `internal.builtRustCratesWithFeatures` (crate2nix's private API, as
 # `cargoNixCurrent` does with `internal.crates`; check them after a
@@ -581,17 +582,36 @@ let
       # lintAttrs' `rust` first, so that timeRustc times it.
       buildRustCrateForPkgsFunc = p: withCrateAttrs lintAttrs (testBuildRustCrate p);
       inherit (testCargoNix.internal) buildCrateInGraph;
+      graphArgs = builtins.functionArgs buildCrateInGraph;
+      testGraph = testCargoNix.internal.workspaceBuiltRustCrates.test;
       crate =
         if sharedTestGraph then
           # The member with its dev-dependencies, on the shared graph.
           buildCrateInGraph (
             {
-              graph = testCargoNix.internal.workspaceBuiltRustCrates.test;
-              inherit packageId buildRustCrateForPkgsFunc;
+              inherit packageId;
               withDevDependencies = true;
             }
+            # Older crate2nix takes the builder as an argument; newer
+            # crate2nix takes it from the graph's `context`, as its own
+            # clippy check does.
+            // (
+              if graphArgs ? buildRustCrateForPkgsFunc then
+                {
+                  graph = testGraph;
+                  inherit buildRustCrateForPkgsFunc;
+                }
+              else
+                {
+                  graph = testGraph // {
+                    context = testGraph.context // {
+                      buildRustCrate = buildRustCrateForPkgsFunc testGraph.context.pkgs;
+                    };
+                  };
+                }
+            )
             # Where the graph does not carry its pkgs.
-            // lib.optionalAttrs (builtins.functionArgs buildCrateInGraph ? pkgs) { inherit pkgs; }
+            // lib.optionalAttrs (graphArgs ? pkgs) { inherit pkgs; }
           )
         else
           (cargoNix.internal.builtRustCratesWithFeatures {

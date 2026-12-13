@@ -251,9 +251,13 @@ no module can change. A setting the module has is better there than in
 module and replace its lists, so additions to them stay in
 `crateOverrides`. `crate2nixConfig` reaches crate2nixWorkspace only, not
 `crate2nixMembers`. The base config of `crate2nix.json` applies where
-crate2nixWorkspace sets nothing: with "0.16-workspace", only
-`localCrates.capLints = "warn"`, so the workspace's own crates show their
-warnings in the build log. crate2nixWorkspace applies the workspace's own
+crate2nixWorkspace sets nothing: with "0.16-workspace", the workspace's
+own crates compile with the lints of their Cargo.toml
+(`localCrates.lints = "cargo"`), capped at "warn"
+(`localCrates.capLints`), so their warnings show in the build log and no
+lint fails the build; and each member gets crate2nix's `tests` check
+(`localCrates.checks.tests.enable`), which crate2nixWorkspace does not
+use: its `crate-<m>-test` runs the tests. crate2nixWorkspace applies the workspace's own
 `.cargo/config.toml` (its rustflags and `[env]`, and its `[profile.*]`
 when the profiles are on), not those of the directories above it nor
 `$CARGO_HOME`'s.
