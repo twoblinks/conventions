@@ -206,12 +206,14 @@ def run_tofu(  # noqa: PLR0913 (keyword-only options)
     offer: bool = True,
     run_id: str | None = None,
     parent_id: str | None = None,
+    stdout_to_stderr: bool = False,
 ) -> int:
     """Runs tofu with the passphrase and the credentials; returns its exit code.
 
     An exit code outside `expected` is reported. With `offer`, a changed
     state is followed up afterwards: a remote one gets a snapshot (with
-    `history`), a committed one is offered for a commit.
+    `history`), a committed one is offered for a commit. With
+    `stdout_to_stderr`, tofu's output goes to stderr.
     """
     passphrase = read_passphrase(config)
     if passphrase is None:
@@ -234,8 +236,15 @@ def run_tofu(  # noqa: PLR0913 (keyword-only options)
     with ignored_sigint():
         late = (events.timestamp(), time.monotonic())
         run = record_start(config, args, run_id, parent_id)
+        if stdout_to_stderr:
+            # tofu writes to file descriptor 2 directly: what was printed
+            # before comes first.
+            sys.stderr.flush()
         code = subprocess.run(
-            ["tofu", f"-chdir={config.tofu_dir}", *args], env=env, check=False
+            ["tofu", f"-chdir={config.tofu_dir}", *args],
+            env=env,
+            check=False,
+            stdout=2 if stdout_to_stderr else None,
         ).returncode
         RAN[run_id] = code
         if run is None:
@@ -440,7 +449,14 @@ def auto_init(config: Config, parent_id: str | None = None) -> int:
         )
     console.print(f"[yellow]●[/] {escape(reason)}: running tofu init first")
     # No snapshot or commit: init changes no state, the command after it may.
-    return run_tofu(config, ["init", "-input=false"], offer=False, parent_id=parent_id)
+    # Its output goes to stderr: stdout is the command's (`output -raw`).
+    return run_tofu(
+        config,
+        ["init", "-input=false"],
+        offer=False,
+        parent_id=parent_id,
+        stdout_to_stderr=True,
+    )
 
 
 def check(config: Config, args: list[str]) -> int:

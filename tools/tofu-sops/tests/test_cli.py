@@ -1266,6 +1266,24 @@ def test_a_fresh_directory_is_initialized_first(
     )
 
 
+def test_the_init_before_a_command_keeps_off_its_stdout(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture
+) -> None:
+    # `tofu-sops output -raw <name>` in a fresh checkout: only the value on
+    # stdout, which scripts read.
+    cli.main(["setup"])
+    (repo / "tofu/main.tf").write_text(MAIN_TF)
+    monkeypatch.setenv(
+        "HOOK", 'if [ "$1" = init ]; then echo initialized; else echo value; fi'
+    )
+    capfd.readouterr()
+    assert cli.main(["output", "-raw", "x"]) == 0
+    assert tofu_calls(repo) == ["init -input=false", "output -raw x"]
+    out, err = capfd.readouterr()
+    assert out == "value\n"
+    assert "initialized" in err
+
+
 def test_an_initialized_directory_is_not_initialized_again(repo: Path) -> None:
     cli.main(["setup"])
     initialized(repo)
