@@ -2,6 +2,7 @@
 //! jj clones of it, with a fake `gh` that logs its arguments.
 
 use super::*;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -1491,6 +1492,98 @@ fn repo_of_remote_urls() {
     ] {
         assert_eq!(repo_of_url(url).unwrap(), "github.com/owner/repo", "{url}");
     }
+}
+
+/// direnv that allows an `.envrc` whose directory has a file `.allowed`,
+/// denies it with `.denied`, and logs `allow`'s and `deny`'s arguments to
+/// `allowed` and `denied`. `allow` changes an `.envrc` beside a `.swap`,
+/// as a process writing the workspace at the same moment could.
+const FAKE_DIRENV: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+case "$1" in
+  status)
+    a=1
+    if [ -e .allowed ]; then a=0; fi
+    if [ -e .denied ]; then a=2; fi
+    printf '{"state":{"foundRC":{"allowed":%s,"path":"%s/.envrc"}}}\n' "$a" "$(pwd -P)" ;;
+  allow)
+    printf '%s\n' "$2" >> "$d/allowed"
+    if [ -e "$(dirname "$2")/.swap" ]; then echo swapped > "$2"; fi ;;
+  deny) printf '%s\n' "$2" >> "$d/denied" ;;
+esac
+"#;
+
+#[test]
+fn wt_allows_envrc_files_allowed_in_the_default_workspace() {
+    let f = Fixture::new();
+    let seed = f.clone("seed2");
+    for dir in ["same", "changed", "other", "denied", "done", "link", "swap"] {
+        fs::create_dir(seed.tools.dir.join(dir)).unwrap();
+        if dir != "link" {
+            seed.write(&format!("{dir}/.envrc"), dir);
+        }
+    }
+    std::os::unix::fs::symlink("../same/.envrc", seed.tools.dir.join("link/.envrc")).unwrap();
+    seed.write(".envrc", "root");
+    seed.jj(&["commit", "-m", "envrc"]);
+    seed.jj(&["bookmark", "set", "main", "-r", "@-"]);
+    seed.jj(&["git", "push", "-b", "main"]);
+    let main = f.clone("main");
+    let ws = main.workspace("a", None);
+    for dir in [".", "same", "changed", "denied", "done", "link", "swap"] {
+        fs::write(main.tools.dir.join(dir).join(".allowed"), "").unwrap();
+    }
+    // Already decided in the workspace: left as they are.
+    fs::write(ws.tools.dir.join("denied/.denied"), "").unwrap();
+    fs::write(ws.tools.dir.join("done/.allowed"), "").unwrap();
+    // "other" is not allowed in the default workspace, "changed" differs,
+    // "link" is a symlink, "swap" changes during `direnv allow`.
+    fs::write(ws.tools.dir.join("swap/.swap"), "").unwrap();
+    fs::write(main.tools.dir.join("changed/.envrc"), "edited").unwrap();
+    let direnv = f.path().join("direnv");
+    fs::write(&direnv, FAKE_DIRENV).unwrap();
+    cmd(f.path(), "chmod", &["+x", direnv.to_str().unwrap()]);
+
+    let done = direnv::allow_same(
+        &main.tools,
+        direnv.as_os_str(),
+        &main.tools.dir,
+        &ws.tools.dir,
+    );
+    assert_eq!(done.allowed, [".envrc", "same/.envrc"]);
+    assert_eq!(
+        done.left,
+        [
+            "changed/.envrc",
+            "denied/.envrc",
+            "link/.envrc",
+            "other/.envrc",
+            "swap/.envrc"
+        ]
+    );
+    let denied = fs::read_to_string(f.path().join("denied")).unwrap();
+    assert_eq!(
+        lines(&denied),
+        [ws.tools.dir.join("swap/.envrc").display().to_string()]
+    );
+    let logged = fs::read_to_string(f.path().join("allowed")).unwrap();
+    assert_eq!(
+        lines(&logged),
+        [
+            ws.tools.dir.join(".envrc").display().to_string(),
+            ws.tools.dir.join("same/.envrc").display().to_string(),
+            ws.tools.dir.join("swap/.envrc").display().to_string(),
+        ]
+    );
+
+    // Without direnv: nothing.
+    let none = direnv::allow_same(
+        &main.tools,
+        OsStr::new("/nonexistent/direnv"),
+        &main.tools.dir,
+        &ws.tools.dir,
+    );
+    assert_eq!(none, direnv::Allowed::default());
 }
 
 #[test]

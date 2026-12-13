@@ -1,5 +1,6 @@
 //! Workspaces: `jj wt`, `jj wr` and the cleanup in `jj tidy`.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -19,10 +20,24 @@ pub(crate) const DIR: &str = ".worktrees";
 /// current one (see `same_dir`); the workspace is made in
 /// `.worktrees/<name>` when there is none, on `rev` or else on the latest
 /// trunk (it fetches). Without a name, the default workspace's. The shell
-/// function changes to it.
+/// function changes to it. Allows the workspace's `.envrc` files that are
+/// allowed in the default workspace (see `direnv::allow_same`).
 pub(crate) fn wt(tools: &Tools, name: Option<&str>, rev: Option<&str>) -> Result<(), String> {
     let (root, dir) = wt_paths(tools, name, rev)?;
     println!("{}", dir.display());
+    let main = main_root(tools)?;
+    if root != main {
+        let done = super::direnv::allow_same(tools, OsStr::new("direnv"), &main, &root);
+        if !done.allowed.is_empty() {
+            eprintln!(
+                "jjx: direnv allow, as in the default workspace: {}",
+                done.allowed.join(", ")
+            );
+        }
+        if !done.left.is_empty() {
+            eprintln!("jjx: left for `direnv allow`: {}", done.left.join(", "));
+        }
+    }
     // Claude Code's Bash sandbox on a Mac (Seatbelt); its cloud sessions
     // refuse EnterWorktree.
     if cfg!(target_os = "macos")
