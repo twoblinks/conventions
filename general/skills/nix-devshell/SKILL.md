@@ -106,6 +106,23 @@ carries another project's commands into this shell. `args` go before the
 caller's. Keep the files where they belong: `deploy/` for scripts that
 span the project, next to the module for one that belongs to it.
 
+Each binary the project builds for people to run (a CLI, an app) is a
+command `<binary>-dev` with `installable`, the output that builds it:
+
+```nix
+{
+  perSystem.conventions.commands.mytool-dev = {
+    installable = "#mytool";
+    help = "mytool of this checkout, built by Nix; `mytool` is the installed one";
+  };
+}
+```
+
+The suffix keeps the command from hiding an installed `mytool` on PATH,
+so both stay reachable and the name says which one runs; give it also
+while nothing installs the binary yet. In a monorepo, a shared module can
+give every project's shell the commands of its main binaries.
+
 A program of another project is such a command too (`installable` with
 `dir`), never a package the shell builds through a flake input: the shell
 then neither evaluates nor builds the other project. The features' own
