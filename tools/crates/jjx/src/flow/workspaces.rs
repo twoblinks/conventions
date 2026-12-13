@@ -21,17 +21,57 @@ pub(crate) const DIR: &str = ".worktrees";
 /// trunk (it fetches). Without a name, the default workspace's. The shell
 /// function changes to it.
 pub(crate) fn wt(tools: &Tools, name: Option<&str>, rev: Option<&str>) -> Result<(), String> {
-    println!("{}", wt_dir(tools, name, rev)?.display());
+    let (root, dir) = wt_paths(tools, name, rev)?;
+    println!("{}", dir.display());
+    // Claude Code's Bash sandbox on a Mac (Seatbelt); its cloud sessions
+    // refuse EnterWorktree.
+    if cfg!(target_os = "macos")
+        && name.is_some()
+        && std::env::var_os("CLAUDECODE").is_some_and(|v| v == "1")
+        && let Some(hint) = claude_code_hint(&root)
+    {
+        eprintln!("{hint}");
+    }
     Ok(())
 }
 
+/// For Claude Code: its Bash sandbox lets a session write a git worktree's
+/// metadata (`.git/worktrees/<name>`, where jj updates git's HEAD and
+/// index in a colocated workspace) only for the worktrees it entered with
+/// its tool `EnterWorktree`. Without that, every jj command that snapshots
+/// a change fails in the sandbox.
+pub(crate) fn claude_code_hint(root: &Path) -> Option<String> {
+    // A `.git` file, not a directory: the workspace is a git worktree.
+    root.join(".git").is_file().then(|| {
+        format!(
+            "jjx: in Claude Code, enter it with EnterWorktree (path: {}), not `cd`, \
+             or jj fails in the sandbox; leave with ExitWorktree (action: keep) \
+             before `jjx wr`.",
+            root.display()
+        )
+    })
+}
+
+/// The workspace's root and the directory `wt` prints.
+fn wt_paths(
+    tools: &Tools,
+    name: Option<&str>,
+    rev: Option<&str>,
+) -> Result<(PathBuf, PathBuf), String> {
+    let subdir = subdir(tools);
+    let root = wt_root(tools, name, rev)?;
+    let dir = same_dir(&root, &subdir);
+    Ok((root, dir))
+}
+
+/// What `wt` prints, for the tests.
+#[cfg(test)]
 pub(crate) fn wt_dir(
     tools: &Tools,
     name: Option<&str>,
     rev: Option<&str>,
 ) -> Result<PathBuf, String> {
-    let subdir = subdir(tools);
-    Ok(same_dir(&wt_root(tools, name, rev)?, &subdir))
+    wt_paths(tools, name, rev).map(|(_, dir)| dir)
 }
 
 fn wt_root(tools: &Tools, name: Option<&str>, rev: Option<&str>) -> Result<PathBuf, String> {
