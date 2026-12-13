@@ -76,10 +76,14 @@ fn branch_prefix(tools: &Tools) -> String {
 }
 
 /// `jj pr`: push the change on its own bookmark and open a pull request
-/// against the branch it is based on, or print the open one.
+/// against the branch it is based on, or print the open one. Without
+/// `name`, changes on top of a bookmark go to that bookmark and so into its
+/// open pull request: it says so before it pushes. A `name` that is not the
+/// bookmark below starts a pull request against that bookmark's branch.
 pub(crate) fn pr(tools: &Tools, name: Option<&str>, gh_args: &[String]) -> Result<(), String> {
     let target = pushable(tools)?;
     let trunk = trunk_name(tools)?;
+    let repo = github_repo(tools)?;
     let name = if let Some(name) = name {
         name.to_owned()
     } else {
@@ -89,7 +93,12 @@ pub(crate) fn pr(tools: &Tools, name: Option<&str>, gh_args: &[String]) -> Resul
                 branch_prefix(tools),
                 log(tools, &target, r#""push-" ++ change_id.short()"#)?
             ),
-            [one] => one.clone(),
+            [one] => {
+                if let Some(notice) = joins_open_pr(tools, &repo, &target, one)? {
+                    eprintln!("jjx: {notice}");
+                }
+                one.clone()
+            }
             several => {
                 return Err(format!(
                     "several bookmarks below the change ({}); pick one: jj pr -b <name>",
@@ -100,15 +109,14 @@ pub(crate) fn pr(tools: &Tools, name: Option<&str>, gh_args: &[String]) -> Resul
     };
     push(tools, Some(&name))?;
 
-    let repo = github_repo(tools)?;
-    let base = fork_branch(tools, &trunk)?.unwrap_or(trunk);
-    let open = tools.gh(&[
-        "pr", "list", "--repo", &repo, "--head", &name, "--state", "open", "--json", "url",
-    ])?;
-    if let Some(url) = first_url(&open)? {
+    if let Some(url) = open_pr(tools, &repo, &name)? {
         println!("{url}");
         return Ok(());
     }
+    let base = match branch_below(tools, &target, &name, &trunk)? {
+        Some(below) => below,
+        None => fork_branch(tools, &trunk)?.unwrap_or(trunk),
+    };
     let descriptions = log_reversed(
         tools,
         &format!("{}..{target}", at_origin(&base)),
@@ -525,6 +533,56 @@ fn trunk_name(tools: &Tools) -> Result<String, String> {
         .map(str::to_owned)
         .or_else(|| names.into_iter().next())
         .ok_or_else(|| "trunk() has no bookmark on origin".to_owned())
+}
+
+/// The open pull request of branch `name`: its URL.
+fn open_pr(tools: &Tools, repo: &str, name: &str) -> Result<Option<String>, String> {
+    let open = tools.gh(&[
+        "pr", "list", "--repo", repo, "--head", name, "--state", "open", "--json", "url",
+    ])?;
+    first_url(&open)
+}
+
+/// What to say before `jj pr` moves `bookmark` up to `rev`, when that puts
+/// changes into the bookmark's open pull request.
+fn joins_open_pr(
+    tools: &Tools,
+    repo: &str,
+    rev: &str,
+    bookmark: &str,
+) -> Result<Option<String>, String> {
+    if resolves(
+        tools,
+        &format!("{rev} & bookmarks(exact:{})", quote(bookmark)),
+    ) {
+        return Ok(None);
+    }
+    Ok(open_pr(tools, repo, bookmark)?.map(|url| {
+        format!(
+            "adding the changes on top of bookmark {bookmark} to its open pull request {url}; \
+             for a pull request of their own, stacked on it: jj pr -b <name>"
+        )
+    }))
+}
+
+/// The base of a pull request for bookmark `head` at `rev` in a stack of
+/// one's own branches: the closest bookmark on a change below it that is on
+/// origin, such as the branch of the pull request that `head`'s is stacked
+/// on. Not trunk, and not bookmarks behind it (merged branches).
+fn branch_below(
+    tools: &Tools,
+    rev: &str,
+    head: &str,
+    trunk: &str,
+) -> Result<Option<String>, String> {
+    let below = format!(
+        "::{rev} & bookmarks() ~ bookmarks(exact:{}) ~ ::trunk()",
+        quote(head)
+    );
+    // Newest first.
+    Ok(lines(&log(tools, &below, NAMES)?)
+        .into_iter()
+        .find(|n| n != trunk && resolves(tools, &at_origin(n))))
 }
 
 /// The branch on origin the stack forked from, when it is not trunk.

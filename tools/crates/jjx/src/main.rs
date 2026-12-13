@@ -32,12 +32,18 @@ enum Command {
     },
     /// Push the change on its own bookmark (push-<change id> after the
     /// prefix in `CONVENTIONS_BRANCH_PREFIX`, when it has none) and open a
-    /// pull request, or print the open one.
+    /// pull request, or print the open one. On top of a bookmark with an
+    /// open pull request, the change goes into that one, unless `-b` names
+    /// a new bookmark: then it gets a pull request against that branch.
     Pr {
-        /// Bookmark to push instead of the closest one.
+        /// Bookmark to push instead of the closest one; a new one starts a
+        /// pull request of its own. Also after the arguments for gh.
         #[arg(short, long)]
         bookmark: Option<String>,
-        /// Further arguments for `gh pr create`, e.g. `--draft`.
+        /// Further arguments for `gh pr create`, e.g. `--draft`. After
+        /// `--` all of them, also gh's own `-b`.
+        // clap takes everything from the first of them on, also a later
+        // `-b`: `pr_args` takes that back.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         gh_args: Vec<String>,
     },
@@ -88,7 +94,12 @@ fn main() -> ExitCode {
     let result = match &cli.command {
         Command::On { bookmark } => flow::on(&tools, bookmark.as_deref()),
         Command::Push { bookmark } => flow::push(&tools, bookmark.as_deref()).map(drop),
-        Command::Pr { bookmark, gh_args } => flow::pr(&tools, bookmark.as_deref(), gh_args),
+        Command::Pr { bookmark, gh_args } => pr_args(
+            bookmark.as_deref(),
+            gh_args,
+            after_dashes(std::env::args_os()),
+        )
+        .and_then(|(bookmark, gh_args)| flow::pr(&tools, bookmark.as_deref(), &gh_args)),
         Command::Sync { base } => flow::sync(&tools, base.as_deref()),
         Command::Pull { target } => flow::pull(&tools, target.as_deref()),
         Command::Tidy { dry_run, offline } => flow::tidy(&tools, *dry_run, *offline, &mut confirm),
@@ -105,6 +116,53 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `jj pr`'s bookmark and arguments for gh, from what clap parsed: a `-b` or
+/// `--bookmark` among the arguments for gh is the bookmark too (`jj pr
+/// --draft -b feat`). Otherwise gh would take `-b feat` as the pull
+/// request's body, or not see it at all when the pull request is open.
+/// The last `verbatim` arguments, those after `--`, are all for gh.
+fn pr_args(
+    bookmark: Option<&str>,
+    args: &[String],
+    verbatim: usize,
+) -> Result<(Option<String>, Vec<String>), String> {
+    let (args, verbatim) = args.split_at(args.len().saturating_sub(verbatim));
+    // clap keeps a `--` after the first argument for gh, and drops one
+    // before it.
+    let args = args.strip_suffix(&["--".to_owned()]).unwrap_or(args);
+    let mut bookmarks: Vec<String> = bookmark.map(str::to_owned).into_iter().collect();
+    let mut gh_args = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "-b" || arg == "--bookmark" {
+            let name = args
+                .next()
+                .ok_or_else(|| format!("{arg} needs a bookmark name"))?;
+            bookmarks.push(name.clone());
+        } else if let Some(name) = arg.strip_prefix("--bookmark=") {
+            bookmarks.push(name.to_owned());
+        } else {
+            gh_args.push(arg.clone());
+        }
+    }
+    if bookmarks.len() > 1 {
+        return Err(format!(
+            "several bookmarks named ({}); a pull request has one. For gh's own -b: jj pr -- -b <body>",
+            bookmarks.join(", ")
+        ));
+    }
+    gh_args.extend_from_slice(verbatim);
+    Ok((bookmarks.pop(), gh_args))
+}
+
+/// How many of the command line's arguments follow its first `--`.
+fn after_dashes<S: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = S>) -> usize {
+    args.into_iter()
+        .skip_while(|arg| arg.as_ref() != "--")
+        .skip(1)
+        .count()
 }
 
 /// Ask `question` on the terminal; no without one.
@@ -141,6 +199,63 @@ mod tests {
         };
         assert_eq!(bookmark.as_deref(), Some("feat"));
         assert_eq!(gh_args, ["--draft", "--title", "T"]);
+    }
+
+    /// `jj pr`'s bookmark and arguments for gh, as `main` gets them.
+    fn pr(args: &[&str]) -> Result<(Option<String>, Vec<String>), String> {
+        let Command::Pr { bookmark, gh_args } = parse(args).unwrap().command else {
+            panic!("expected pr");
+        };
+        pr_args(bookmark.as_deref(), &gh_args, after_dashes(args))
+    }
+
+    #[test]
+    fn pr_takes_the_bookmark_after_gh_args() {
+        let draft = vec!["--draft".to_owned()];
+        for args in [
+            &["pr", "--draft", "-b", "feat"][..],
+            &["pr", "--draft", "--bookmark", "feat"],
+            &["pr", "--draft", "--bookmark=feat"],
+            &["pr", "-b", "feat", "--draft"],
+        ] {
+            assert_eq!(
+                pr(args),
+                Ok((Some("feat".to_owned()), draft.clone())),
+                "{args:?}"
+            );
+        }
+        assert_eq!(pr(&["pr", "--draft"]), Ok((None, draft.clone())));
+        assert_eq!(pr(&["pr"]), Ok((None, vec![])));
+        // After `--` everything is for gh, whose `-b` is the body.
+        let body = ["--draft", "-b", "Body"].map(str::to_owned).to_vec();
+        assert_eq!(
+            pr(&["pr", "--draft", "--", "-b", "Body"]),
+            Ok((None, body.clone()))
+        );
+        assert_eq!(
+            pr(&["pr", "-b", "feat", "--draft", "--", "-b", "Body"]),
+            Ok((Some("feat".to_owned()), body))
+        );
+        assert_eq!(
+            pr(&["pr", "-b", "feat", "--", "-b", "Body"]),
+            Ok((
+                Some("feat".to_owned()),
+                vec!["-b".to_owned(), "Body".to_owned()]
+            ))
+        );
+        assert_eq!(
+            pr(&["pr", "--", "-b", "Body", "--"]),
+            Ok((None, ["-b", "Body", "--"].map(str::to_owned).to_vec()))
+        );
+        assert_eq!(pr(&["pr", "--draft", "--"]), Ok((None, draft)));
+        assert_eq!(
+            pr(&["pr", "--draft", "-b"]).unwrap_err(),
+            "-b needs a bookmark name"
+        );
+        assert_eq!(
+            pr(&["pr", "-b", "a", "--draft", "-b", "b"]).unwrap_err(),
+            "several bookmarks named (a, b); a pull request has one. For gh's own -b: jj pr -- -b <body>"
+        );
     }
 
     #[test]

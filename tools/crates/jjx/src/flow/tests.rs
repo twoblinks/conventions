@@ -1,5 +1,6 @@
 //! The commands on real repositories: a bare git repository as origin and
-//! jj clones of it, with a fake `gh` that logs its arguments.
+//! jj clones of it, with a fake `gh` that logs its arguments. Its open
+//! pull requests: `open-<head>.json` for one branch, `open.json` for all.
 
 use super::*;
 use std::ffi::OsStr;
@@ -13,7 +14,13 @@ const FAKE_GH: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 printf '%s\n' "$@" > "$d/gh-$1-$2"
 case "$1 $2" in
-  "pr list") cat "$d/open.json" 2>/dev/null || echo '[]' ;;
+  "pr list")
+    head=
+    while [ $# -gt 1 ]; do
+      [ "$1" = --head ] && head=$2
+      shift
+    done
+    cat "$d/open-$head.json" 2>/dev/null || cat "$d/open.json" 2>/dev/null || echo '[]' ;;
   "pr create") echo https://github.com/owner/repo/pull/1 ;;
   "pr view") echo '{"headRefName":"feat","isCrossRepository":false}' ;;
 esac
@@ -233,9 +240,25 @@ fn pr_creates_bookmark_and_pull_request() {
     fs::remove_file(f.path().join("gh-pr-create")).unwrap();
     w.jj(&["new"]);
     w.change("c", "Add c");
+    // It says so first, and how to get a pull request of its own instead.
+    let target = pushable(&w.tools).unwrap();
+    assert_eq!(
+        joins_open_pr(&w.tools, GH_REPO, &target, head).unwrap(),
+        Some(format!(
+            "adding the changes on top of bookmark {head} to its open pull request u1; \
+             for a pull request of their own, stacked on it: jj pr -b <name>"
+        ))
+    );
     pr(&w.tools, None, &[]).unwrap();
     assert_eq!(f.gh_args("pr", "create"), "");
     assert_eq!(f.origin_log(head), ["Add c", "Add b", "init"]);
+    // Nothing new: nothing to say.
+    assert_eq!(joins_open_pr(&w.tools, GH_REPO, &target, head), Ok(None));
+    // Nor without an open pull request.
+    fs::remove_file(f.path().join("open.json")).unwrap();
+    w.change("d", "Add d");
+    let target = pushable(&w.tools).unwrap();
+    assert_eq!(joins_open_pr(&w.tools, GH_REPO, &target, head), Ok(None));
 }
 
 #[test]
@@ -288,6 +311,60 @@ fn pr_on_stacked_branch_targets_it() {
     pr(&w.tools, Some("feat"), &[]).unwrap();
     let args = f.gh_args("pr", "create");
     assert!(args.contains("--head\nfeat\n--base\nbase\n"), "{args}");
+}
+
+#[test]
+fn pr_with_new_bookmark_on_open_pull_request_stacks() {
+    let f = Fixture::new();
+    let w = f.clone("w");
+    on(&w.tools, None).unwrap();
+    w.change("b", "Add b");
+    pr(&w.tools, Some("first"), &[]).unwrap();
+    fs::write(f.path().join("open-first.json"), r#"[{"url":"u1"}]"#).unwrap();
+    fs::remove_file(f.path().join("gh-pr-create")).unwrap();
+
+    // A change on top with a bookmark of its own: a second pull request
+    // against the first one's branch, which stays where it is.
+    w.change("c", "Add c\n\nOn top.");
+    pr(&w.tools, Some("second"), &["--draft".to_owned()]).unwrap();
+    let args = f.gh_args("pr", "create");
+    assert!(
+        args.contains("--head\nsecond\n--base\nfirst\n--title\nAdd c\n--body\nOn top.\n--draft"),
+        "{args}"
+    );
+    assert_eq!(f.origin_log("first"), ["Add b", "init"]);
+    assert_eq!(f.origin_log("second"), ["Add c", "Add b", "init"]);
+    assert_eq!(
+        w.graph()[1..],
+        ["Add c | second", "Add b | first", "init | main"]
+    );
+
+    // More changes go to the topmost pull request, and a third one's base
+    // is the second.
+    fs::write(f.path().join("open-second.json"), r#"[{"url":"u2"}]"#).unwrap();
+    fs::remove_file(f.path().join("gh-pr-create")).unwrap();
+    w.change("d", "Add d");
+    pr(&w.tools, None, &[]).unwrap();
+    assert_eq!(f.gh_args("pr", "create"), "");
+    assert_eq!(f.origin_log("second"), ["Add d", "Add c", "Add b", "init"]);
+    assert_eq!(f.origin_log("first"), ["Add b", "init"]);
+    w.change("e", "Add e");
+    pr(&w.tools, Some("third"), &[]).unwrap();
+    let args = f.gh_args("pr", "create");
+    assert!(args.contains("--head\nthird\n--base\nsecond\n"), "{args}");
+}
+
+#[test]
+fn pr_base_skips_bookmarks_that_are_not_on_origin() {
+    let f = Fixture::new();
+    let w = f.clone("w");
+    on(&w.tools, None).unwrap();
+    w.change("b", "Add b");
+    w.jj(&["bookmark", "create", "local", "-r", "@-"]);
+    w.change("c", "Add c");
+    pr(&w.tools, Some("feat"), &[]).unwrap();
+    let args = f.gh_args("pr", "create");
+    assert!(args.contains("--head\nfeat\n--base\nmain\n"), "{args}");
 }
 
 #[test]
