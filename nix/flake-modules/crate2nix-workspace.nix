@@ -25,7 +25,7 @@
 # Cargo.nix is imported a second time with the test overrides as its
 # `defaultCrateOverrides`, whose `internal.workspaceBuiltRustCrates.test`
 # is that graph. A member's tests are its own `build.override { runTests
-# = true; }` there, which crate2nix builds on the shared graph; its clippy
+# = kinds; }` there, which crate2nix builds on the shared graph; its clippy
 # derivation is the member alone, added to the graph with
 # `internal.buildCrateInGraph`. The derivations are the same as with a
 # graph per member, except where that failed or linted too much: a
@@ -507,23 +507,28 @@ let
 
   members = lib.mapAttrs (_: m: m.build) workspaceMembers;
 
+  # A member's tests. `kinds` is crate2nix's `runTests`: true for all
+  # kinds, or a list of "lib", "bins", "tests" and "doc". With crate2nix's
+  # buildRustCrate, a list compiles and runs only those kinds, as cargo
+  # does: `[ "lib" ]` neither the library as an rlib nor the binaries.
   test =
     name:
     {
       inputs ? [ ],
       env ? { },
+      kinds ? true,
     }:
     let
       run =
         (
           if sharedTestGraph then
             (testCargoNix.workspaceMembers.${name} or (member name)).build.override {
-              runTests = true;
+              runTests = kinds;
               testInputs = inputs;
             }
           else
             (member name).build.override {
-              runTests = true;
+              runTests = kinds;
               testInputs = inputs;
               crateOverrides = testOverrides;
             }
@@ -766,12 +771,14 @@ in
     named (member package).build;
 
   # Checks of every member: `crate-<m>` (the package), `crate-<m>-test`
-  # (its tests, with `testInputs.<m>` on PATH; when `tests`),
+  # (its tests, with `testInputs.<m>` on PATH, of the kinds
+  # `testKinds.<m>`, all by default; when `tests`),
   # `crate-<m>-clippy` (when `clippy`), `cargo-nix` and, when the profiles
   # apply (`applyCargoProfiles`), `cargo-profile`.
   checks =
     {
       testInputs ? { },
+      testKinds ? { },
       tests ? true,
       clippy ? true,
     }:
@@ -781,7 +788,10 @@ in
         "crate-${name}" = m.build;
       }
       // lib.optionalAttrs tests {
-        "crate-${name}-test" = test name { inputs = testInputs.${name} or [ ]; };
+        "crate-${name}-test" = test name {
+          inputs = testInputs.${name} or [ ];
+          kinds = testKinds.${name} or true;
+        };
       }
       // lib.optionalAttrs clippy { "crate-${name}-clippy" = clippyMember name; }
     ) workspaceMembers

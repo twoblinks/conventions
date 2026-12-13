@@ -112,6 +112,21 @@ in
             example = lib.literalExpression "{ web = [ pkgs.postgresql ]; }";
             description = "Programs on PATH for one member's crate2nix test, by member.";
           };
+          crateTestKinds = lib.mkOption {
+            type = lib.types.attrsOf (
+              lib.types.nonEmptyListOf (
+                lib.types.enum [
+                  "lib"
+                  "bins"
+                  "tests"
+                  "doc"
+                ]
+              )
+            );
+            default = { };
+            example = lib.literalExpression ''{ web = [ "lib" ]; }'';
+            description = "The kinds of tests one member's crate2nix test runs, by member (crate2nix's `runTests`); a member not listed runs all.";
+          };
           crate2nix =
             lib.mkEnableOption "packages and checks of the workspace members from the committed Cargo.nix"
             // {
@@ -331,6 +346,7 @@ in
             testInputs = lib.mapAttrs (
               member: _: ws.testInputs ++ ws.crateTestInputs.${member} or [ ]
             ) workspace.members;
+            testKinds = ws.crateTestKinds;
             tests = ws.crate2nixTests;
             clippy = ws.crate2nixClippy;
           };
