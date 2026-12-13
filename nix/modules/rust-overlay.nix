@@ -858,7 +858,7 @@ in
       # timeRustc: rustc is timed in the packages and in clippy (on top of
       # its toolchain), not without it, and it is the one the builds of
       # `greet` and of clippy run; the line it prints; rustc's output and
-      # exit code as they were; the same binary as without it; the program
+      # exit code as they were; the same binary as the real rustc; the program
       # passes the template's lints.
       checks.rust-timed =
         let
@@ -873,10 +873,18 @@ in
           && timedRust untimed.members.hello == null
           && lib.elem "${rustPkgs.rustLintToolchain}" (map toString (timedRust helloClippy).paths)
         ) "crate2nixWorkspace: timeRustc wraps the wrong rustc";
-        pkgs.runCommand "rust-timed" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
+        pkgs.runCommandCC "rust-timed" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
           : ${onTimedRustc (greetOf fixture.members.hello)}
           : ${onTimedRustc helloClippy}
-          cmp ${fixture.members.hello}/bin/hello ${untimed.members.hello}/bin/hello
+          # The same program as the real rustc compiles. Not the crates'
+          # binaries: buildRustCrate's `-C metadata` hashes the toolchain's
+          # store path, so the timed builds' symbols differ.
+          echo 'fn main() { println!("hello"); }' > main.rs
+          mkdir timed real
+          ${rustc} --crate-name main --crate-type bin -C opt-level=2 -o timed/main main.rs 2> err || { cat err; exit 1; }
+          grep -E '${line "main" "bin"}' err
+          ${rustPkgs.rustToolchain}/bin/rustc --crate-name main --crate-type bin -C opt-level=2 -o real/main main.rs
+          cmp timed/main real/main
           # The wrapper's own remap (of the real toolchain) is not tested:
           # without rust-src no path of the toolchain reaches the outputs. It
           # matters for a toolchain with rust-src.

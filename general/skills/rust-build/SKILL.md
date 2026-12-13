@@ -325,11 +325,12 @@ serves them). The probes that build scripts compile (autocfg's
 are not timed. rustc's output and exit code stay (128 + the signal when a
 signal ends it). buildRustCrate maps the timed toolchain's path to
 `/rustc`; the program maps the real one the same way. For a toolchain
-without rust-src the outputs are the same bytes (check `rust-timed`). The
-remap of the real toolchain matters only with rust-src: no check covers
-it, but a binary built with `flakeModules.rust`'s toolchain (which has
-rust-src) was compared by hand, timed and untimed (sysv-shm-gc: the same
-bytes). Every crate's derivation changes, so turning it on rebuilds the
+without rust-src, the timed rustc writes the same bytes as the real one
+for the same arguments (check `rust-timed`). The remap of the real
+toolchain matters only with rust-src, and no check covers it. A crate
+built timed is not the same bytes as one built untimed: buildRustCrate
+hashes the toolchain's store path into `-C metadata`, so the symbols
+differ. Every crate's derivation changes, so turning it on rebuilds the
 workspace once. clippy-driver is not timed:
 the linted crate's lib and binaries are missing, its dependencies and
 test harnesses are there. A CI step that reads the build logs can turn
