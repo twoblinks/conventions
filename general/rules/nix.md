@@ -36,6 +36,10 @@ paths:
   output run with `nix run`), never packages built into the shell. Docs
   name the command. `just fmt|lint|test|check` are the standard recipes
   (skill `nix-devshell`).
+- Each binary the project builds for people to run is a command
+  `<binary>-dev`: the checkout's build, with `installable`. Reason: the
+  suffix keeps it from hiding an installed copy under the plain name and
+  says which one runs (skill `nix-devshell`, "Commands").
 - nixpkgs comes from the conventions flake too, never from an own input:
   dev shell flakes set `nixpkgs.follows = "conventions/nixpkgs"`
   (nixos-unstable), flakes with NixOS hosts
