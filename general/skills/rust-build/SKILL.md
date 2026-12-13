@@ -299,9 +299,8 @@ derivations, also on a stable nixpkgs that NixOS hosts follow.
 
 The binaries' targets compile in subshells of make, which see only
 exported variables. crate2nix's build-crate.nix exports `RUSTC_DRIVER`, so
-a binary's unit tests compile with clippy-driver too; the clippy
-derivation also exports it itself (its `preBuild`), as nixpkgs' builder
-needed (TODO: remove).
+a binary's unit tests compile with clippy-driver too (nixpkgs' builder
+does not export it).
 
 `timeRustc = true` (default false) replaces the rustc buildRustCrate
 uses in the packages, tests and clippy derivations (its `rustc`, and a
