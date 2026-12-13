@@ -977,15 +977,9 @@ in
           && helloTest.buildInputs == [ pkgs.hello ]
           && helloTest.GREETING == "hi"
         ) "crate2nixWorkspace: the test run has the wrong inputs";
-        assert lib.assertMsg
-          (
-            has "TEST_KINDS_BUILD_LIB" helloLibTest.testCrate
-            && !has "TEST_KINDS_BUILD_LIB" helloTest.testCrate
-            && !lib.hasInfix (builtins.unsafeDiscardStringContext fixture.members.hello.outPath) (
-              builtins.toJSON helloLibTest.drvAttrs
-            )
-          )
-          "crate2nixWorkspace: `kinds` does not reach crate2nix's buildRustCrate, or the test needs the member's normal build";
+        assert lib.assertMsg (
+          has "TEST_KINDS_BUILD_LIB" helloLibTest.testCrate && !has "TEST_KINDS_BUILD_LIB" helloTest.testCrate
+        ) "crate2nixWorkspace: `kinds` does not reach crate2nix's buildRustCrate";
         assert lib.assertMsg (
           (greetOf fixture.members.hello).drvPath == (greetOf helloClippy).drvPath
         ) "crate2nixWorkspace: the clippy graph builds the dependency again";

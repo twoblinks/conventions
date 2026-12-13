@@ -210,11 +210,11 @@ applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads 
 |---|---|
 | `members` | `{ <member> = package; }` (what `crate2nixMembers` returns). |
 | `binary { package; pname ? package; }` | The member's package, the same derivation as in `members`, with `meta.mainProgram` merged in; a variant made with `override` or `overrideAttrs` keeps the name. |
-| `test <member> { inputs ? [ ]; env ? { }; kinds ? true; }` | The member's unit and integration tests, compiled at `-C opt-level=1` and run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. `kinds` is crate2nix's `runTests`: `true` for all, or a list of `lib`, `bins`, `tests` (integration tests) and `doc`; `[ "lib" ]` builds neither the library nor the binaries, as `cargo test --lib`. |
+| `test <member> { inputs ? [ ]; env ? { }; kinds ? true; }` | The member's unit and integration tests, compiled at `-C opt-level=1` and run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. `kinds` is crate2nix's `runTests`: `true` for all, or a list of `lib`, `bins`, `tests` (integration tests) and `doc`; `[ "lib" ]` compiles the library's test executable alone, neither the library as an rlib nor the binaries, as `cargo test --lib`. |
 | `clippy <member>` | The member's lib, bins and tests compiled with clippy-driver, the `[workspace.lints]` of `Cargo.toml` (`lints`) and `-D warnings`, at `-C opt-level=0` (lints run before code generation, and nothing runs the output). |
 | `cargoNixCurrent` | Fails when `Cargo.nix` does not list the packages of `Cargo.lock`, by name and version. |
 | `cargoProfileStandard` | Fails when the release profile of `Cargo.toml` or `Cargo.nix` is not the standard, or `Cargo.nix` is stale ("Release profile" below). |
-| `checks { testInputs ? { }; testKinds ? { }; tests ? true; clippy ? true; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member, `cargo-nix` and, when the release profile applies, `cargo-profile`. |
+| `checks { testInputs ? { }; testKinds ? { }; tests ? true; clippy ? true; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member, `cargo-nix` and, when the release profile applies, `cargo-profile`. `testInputs.<m>` and `testKinds.<m>` are `test`'s `inputs` and `kinds`. |
 | `lint { src; sourceRoot ? null; withClippy ? false; }` | `checks/rust-lint.nix`: rustfmt, cargo deny and, with `withClippy`, clippy with cargo; `pkgs.rustLintToolchain`. It vendors git dependencies with the hashes of crate2nix's `crate-hashes.json`. |
 
 Tests and clippy build the members with the packages' release settings
@@ -466,7 +466,7 @@ With `flakeModules.rust`, the same through `conventions.rust.workspace`:
 `timeRustc`, `featureUnification`, `applyCargoProfiles`, `crate2nixConfig`, `repository` (the workspace is then read from
 `root` + `conventions.projectPath`, which must be `conventions.src`'s
 files) and `cargoTest` (the cargo `rust-test` check; only it runs doc
-tests).
+tests, unless `crateTestKinds` lists `"doc"`).
 
 ### Release profile (`applyCargoProfiles`)
 

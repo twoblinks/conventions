@@ -114,7 +114,7 @@ in
           };
           crateTestKinds = lib.mkOption {
             type = lib.types.attrsOf (
-              lib.types.listOf (
+              lib.types.nonEmptyListOf (
                 lib.types.enum [
                   "lib"
                   "bins"
