@@ -14,7 +14,11 @@ read [the workflow](../../docs/jj.md#workflow).
   prints the directory. Without jjx: `jj workspace add --name <topic> -r
   <base> .worktrees/<topic>`. jj 0.46 or later (the dev shell's) makes it
   colocated, with a `.git` file; tools need that. Then run every command
-  there, including `direnv allow`.
+  there, including `direnv allow`. Claude Code on a Mac enters it with
+  the tool `EnterWorktree` (`path`: the workspace's root, as `jjx wt`'s
+  hint names it), not `cd`, and leaves it with `ExitWorktree` (`keep`)
+  before `jjx wr`: otherwise jj fails in its sandbox (skill
+  `claude-sandbox`).
 - A git repository without `.jj`, or a jj workspace without `.git`: enter
   its dev shell once (it colocates, see the `jj` flake module) or run
   `jj git init --colocate` / `jj git colocation enable`.

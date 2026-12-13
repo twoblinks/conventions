@@ -1492,3 +1492,17 @@ fn repo_of_remote_urls() {
         assert_eq!(repo_of_url(url).unwrap(), "github.com/owner/repo", "{url}");
     }
 }
+
+#[test]
+fn claude_code_hint_only_for_git_worktrees() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    assert_eq!(workspaces::claude_code_hint(root), None);
+    fs::create_dir(root.join(".git")).unwrap();
+    assert_eq!(workspaces::claude_code_hint(root), None);
+    fs::remove_dir(root.join(".git")).unwrap();
+    fs::write(root.join(".git"), "gitdir: ../../.git/worktrees/a\n").unwrap();
+    let hint = workspaces::claude_code_hint(root).unwrap();
+    assert!(hint.contains("EnterWorktree"), "{hint}");
+    assert!(hint.contains(&root.display().to_string()), "{hint}");
+}

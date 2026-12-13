@@ -39,7 +39,8 @@ only adds.
 | One checkout | `.claude/settings.local.json` (not committed). `conventions claude-sandbox` writes jj's paths there |
 
 The tooling's defaults already allow the Nix daemon, all jj workspaces of
-the project directories, the build caches, GitHub, crates.io, PyPI, npm's
+the project directories (git's `.git/worktrees/<name>` only after
+`EnterWorktree`, below), the build caches, GitHub, crates.io, PyPI, npm's
 registry, the NixOS cache and Actions logs and artifacts, and run git and
 jj fetches and pushes, `jjx wt` and `jjx wr` outside the sandbox (git over
 SSH fails inside it on macOS; a workspace holds protected files, which
@@ -67,8 +68,29 @@ with `Failed to stat .../.claude/settings.json`. So:
 - Options go after the excluded words: `jj git fetch -R <repo>`, not
   `jj -R <repo> git fetch` or `git -C <dir> push`.
 
+On a Mac, enter a workspace that `jjx wt` made with the tool `EnterWorktree` (`path`:
+the workspace's root, as `jjx wt`'s hint names it), not with `cd`. Claude Code
+denies writes to every `.git/worktrees/<name>` except those of the
+worktrees the session entered that way, and jj updates git's HEAD and
+index there on every snapshot: without it, each jj command after a file
+change fails with `Failed to reset Git HEAD state` or `Could not acquire
+lock for index file`. Do not work around that with
+`dangerouslyDisableSandbox`. Leave with `ExitWorktree` (action `keep`)
+before `jjx wr`. Inside an entered worktree, Claude Code refuses compound
+commands it cannot check stay inside it: run plain commands from its root
+(a `cd` within it as a call of its own is fine), and use Edit and Write for
+files.
+
+Claude Code also asks the person, in every mode including auto, for a
+compound command that changes directory and then writes, redirects output
+or runs git (`cd <dir> && git ...`, `cd <dir> && cat > file`). Run `cd` as
+a call of its own (the session keeps the directory), or use absolute paths,
+`--manifest-path` and the file tools. `git -C` and `jj -R` also work, except
+before the excluded commands' words (above).
+
 `direnv allow` writes the protected allow list: use the supported permission
-mechanism to run it outside the sandbox, after reviewing the `.envrc`.
+mechanism to run it outside the sandbox, after reviewing the `.envrc`. Auto
+mode's classifier may refuse it; then ask the person.
 Allow each project's `.envrc` you use, including subprojects, separately;
 allow it again after it changes (rule `dev-environment`).
 
