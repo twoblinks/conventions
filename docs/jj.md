@@ -10,7 +10,7 @@ Aliases for the daily round trip with a GitHub remote `origin`, from
 | `jj nt` | A new change on `trunk()`, without fetching. |
 | `jj tug` | Move the closest bookmarks to the nearest pushable change. |
 | `jj push [-b name]` | Move the closest bookmark (or `name`) to the nearest pushable change and push it. |
-| `jj pr [-b name] [gh args]` | Push like `jj push` and open a pull request, or print the open one. With a new `name` on top of a pull request: one stacked on it. |
+| `jj pr [-b name] [gh args]` | Push like `jj push` and open a pull request, or print the open one. With a new `name` on top of an open pull request: one stacked on it. |
 | `jj sync [base]` | Fetch and rebase the stack onto the latest `base@origin`. |
 | `jj pull [bookmark \| number]` | Fetch a branch or pull request, track it, and put local changes on top. |
 | `jj tidy [-n] [--offline]` | Fetch, abandon local changes that are already on trunk, offer to remove workspaces with nothing else; `-n` only lists them, `--offline` does not fetch. |
@@ -42,26 +42,34 @@ With a pull request: `jj on`, change and describe, `jj pr`. Without a
 bookmark of its own the change gets `push-<change id>`, after
 `$CONVENTIONS_BRANCH_PREFIX` (the jj module's `branchPrefix`) if set, as
 jj's own `jj git push -c` does then; `-b name` picks one. The base of the
-pull request is the closest branch of your own below the change (a stack,
-next paragraph), else the branch the stack forked from, else trunk. Title
-and body come from the descriptions; further arguments go to `gh pr create`
-(`jj pr --draft`). `-b name` is the bookmark also after those; after `--`
-everything goes to gh, whose own `-b` is the body (`jj pr -- -b text`).
-More changes on top: `jj push`, or `jj pr` again. Both move the bookmark
-up, so the changes go into the open pull request; `jj pr` says so before
-it pushes and prints the pull request.
+pull request is the closest bookmark below the change that has an open
+pull request (a stack, next paragraph), else the branch the stack forked
+from, else trunk. Title and body come from the descriptions; further
+arguments go to `gh pr create` (`jj pr --draft`). With `--base` or `-B`
+among them, that is the base. `-b name` is the bookmark also after those;
+after `--` everything goes to gh, whose own `-b` is the body (`jj pr -- -b
+text`). More changes on top: `jj push`, or `jj pr` again. Both move the
+bookmark up, so the changes go into the open pull request; `jj pr` says so
+before it pushes and prints the pull request.
 
 A second pull request on top of an open one (a stack): `jj new`, change
-and describe, then `jj pr -b name` with a new name. That creates the
-bookmark on the new change and opens a pull request whose base is the
-branch below it, so it shows only the new changes; the bookmark and the
-pull request below stay as they are. Without `-b`, the change would go
-into the pull request below. From then on `jj pr` and `jj push` without
+and describe, then `jj pr -b name` with a new name, starting with
+`$CONVENTIONS_BRANCH_PREFIX` if set (`jj pr -b jdoe/name`): `-b` takes the
+name as it is. That creates the bookmark on the new change and opens a
+pull request whose base is the branch below it, so it shows only the new
+changes; the bookmark and the pull request below stay as they are.
+Without `-b`, the change would go into the pull request below. The lower
+bookmark must be pushed as it is locally: otherwise `jj pr` stops before
+it pushes and names the push. From then on `jj pr` and `jj push` without
 `-b` move the topmost bookmark. To change the lower pull request, rewrite
 its changes (`jj edit`, `jj squash --into`) and push the stack's
 bookmarks, since the changes above were rebased: `jj git push -b first -b
 second`. When the lower pull request is merged and its branch deleted,
-GitHub points the upper one at the lower one's base.
+GitHub points the upper one at the lower one's base. After a merge commit
+nothing else is needed. After a squash or rebase merge the upper branch
+still holds the lower changes as they were: `jj sync` drops them from the
+stack, then `jj push`. Check the upper one's base then (`gh pr edit
+--base`).
 
 Keeping up: `jj sync` rebases the stack below `@` onto the branch it forked
 from, by default trunk. The base is found before the fetch: an untracked

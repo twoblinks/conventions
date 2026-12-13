@@ -240,25 +240,19 @@ fn pr_creates_bookmark_and_pull_request() {
     fs::remove_file(f.path().join("gh-pr-create")).unwrap();
     w.jj(&["new"]);
     w.change("c", "Add c");
-    // It says so first, and how to get a pull request of its own instead.
-    let target = pushable(&w.tools).unwrap();
-    assert_eq!(
-        joins_open_pr(&w.tools, GH_REPO, &target, head).unwrap(),
-        Some(format!(
-            "adding the changes on top of bookmark {head} to its open pull request u1; \
-             for a pull request of their own, stacked on it: jj pr -b <name>"
-        ))
-    );
     pr(&w.tools, None, &[]).unwrap();
     assert_eq!(f.gh_args("pr", "create"), "");
     assert_eq!(f.origin_log(head), ["Add c", "Add b", "init"]);
-    // Nothing new: nothing to say.
-    assert_eq!(joins_open_pr(&w.tools, GH_REPO, &target, head), Ok(None));
-    // Nor without an open pull request.
-    fs::remove_file(f.path().join("open.json")).unwrap();
-    w.change("d", "Add d");
-    let target = pushable(&w.tools).unwrap();
-    assert_eq!(joins_open_pr(&w.tools, GH_REPO, &target, head), Ok(None));
+}
+
+#[test]
+fn pr_notice_names_the_stacked_pull_request() {
+    assert_eq!(
+        joins_open_pr("feat", "u1", ""),
+        "adding the changes on top of bookmark feat to its open pull request u1; \
+         for a pull request of their own, stacked on it: jj pr -b <name>"
+    );
+    assert!(joins_open_pr("feat", "u1", "jdoe/").ends_with(": jj pr -b jdoe/<name>"));
 }
 
 #[test]
@@ -316,16 +310,11 @@ fn pr_on_stacked_branch_targets_it() {
 #[test]
 fn pr_with_new_bookmark_on_open_pull_request_stacks() {
     let f = Fixture::new();
-    let w = f.clone("w");
-    on(&w.tools, None).unwrap();
-    w.change("b", "Add b");
-    pr(&w.tools, Some("first"), &[]).unwrap();
-    fs::write(f.path().join("open-first.json"), r#"[{"url":"u1"}]"#).unwrap();
-    fs::remove_file(f.path().join("gh-pr-create")).unwrap();
+    let w = on_open_pull_request(&f);
 
     // A change on top with a bookmark of its own: a second pull request
     // against the first one's branch, which stays where it is.
-    w.change("c", "Add c\n\nOn top.");
+    w.jj(&["describe", "-r", "@-", "-m", "Add c\n\nOn top."]);
     pr(&w.tools, Some("second"), &["--draft".to_owned()]).unwrap();
     let args = f.gh_args("pr", "create");
     assert!(
@@ -354,17 +343,107 @@ fn pr_with_new_bookmark_on_open_pull_request_stacks() {
     assert!(args.contains("--head\nthird\n--base\nsecond\n"), "{args}");
 }
 
+/// `main`, a change with the bookmark `first` and its open pull request,
+/// and a change `Add c` on top.
+fn on_open_pull_request(f: &Fixture) -> Repo {
+    let w = f.clone("w");
+    on(&w.tools, None).unwrap();
+    w.change("b", "Add b");
+    pr(&w.tools, Some("first"), &[]).unwrap();
+    fs::write(f.path().join("open-first.json"), r#"[{"url":"u1"}]"#).unwrap();
+    fs::remove_file(f.path().join("gh-pr-create")).unwrap();
+    w.change("c", "Add c");
+    w
+}
+
 #[test]
-fn pr_base_skips_bookmarks_that_are_not_on_origin() {
+fn pr_base_is_the_closest_bookmark_with_an_open_pull_request() {
+    let f = Fixture::new();
+    let w = on_open_pull_request(&f);
+    // On the same change as `first`: one that sorts before it, pushed but
+    // without a pull request, and a local one. Above them a pushed branch
+    // whose pull request is not open (merged or closed).
+    w.jj(&["bookmark", "create", "a-pushed", "a-local", "-r", "first"]);
+    w.jj(&["git", "push", "-b", "a-pushed"]);
+    w.jj(&["bookmark", "create", "closed", "-r", "@-"]);
+    w.jj(&["git", "push", "-b", "closed"]);
+    w.change("d", "Add d");
+    pr(&w.tools, Some("second"), &[]).unwrap();
+    let args = f.gh_args("pr", "create");
+    assert!(
+        args.contains("--head\nsecond\n--base\nfirst\n--title\nAdd c\n--body\n- Add c\n- Add d\n"),
+        "{args}"
+    );
+}
+
+#[test]
+fn pr_base_without_open_pull_request_below_is_trunk() {
     let f = Fixture::new();
     let w = f.clone("w");
     on(&w.tools, None).unwrap();
     w.change("b", "Add b");
     w.jj(&["bookmark", "create", "local", "-r", "@-"]);
+    // Pushed, its pull request merged by squashing: still on origin.
+    push(&w.tools, Some("merged")).unwrap();
     w.change("c", "Add c");
     pr(&w.tools, Some("feat"), &[]).unwrap();
     let args = f.gh_args("pr", "create");
     assert!(args.contains("--head\nfeat\n--base\nmain\n"), "{args}");
+}
+
+#[test]
+fn pr_refuses_a_base_that_differs_from_origin() {
+    let f = Fixture::new();
+    let w = on_open_pull_request(&f);
+    w.jj(&["describe", "-r", "first", "-m", "Add b, reworded"]);
+    assert_eq!(
+        pr(&w.tools, Some("second"), &[]).unwrap_err(),
+        "bookmark first, the base of the pull request, differs from origin's: the pull \
+         request would show its changes too. Push it first: jj git push -b first"
+    );
+    // Before it pushed or made the bookmark.
+    assert_eq!(f.gh_args("pr", "create"), "");
+    assert!(!resolves(&w.tools, "second@origin"));
+    assert_eq!(w.graph()[1], "Add c |");
+
+    w.jj(&["git", "push", "-b", "first"]);
+    pr(&w.tools, Some("second"), &[]).unwrap();
+    let args = f.gh_args("pr", "create");
+    assert!(
+        args.contains("--head\nsecond\n--base\nfirst\n--title\nAdd c\n--body\n\n"),
+        "{args}"
+    );
+    assert_eq!(f.origin_log("first"), ["Add b, reworded", "init"]);
+}
+
+#[test]
+fn pr_leaves_the_base_to_gh_args() {
+    let f = Fixture::new();
+    for base in [
+        &["--base", "main"][..],
+        &["-B", "main"],
+        &["--base=main"],
+        &["-Bmain"],
+    ] {
+        assert_eq!(
+            base_arg(&base.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>()).as_deref(),
+            Some("main"),
+            "{base:?}"
+        );
+    }
+    assert_eq!(base_arg(&["--draft".to_owned()]), None);
+
+    let w = on_open_pull_request(&f);
+    // Not stacked on `first`: against main, with both changes.
+    let gh_args = ["--draft", "--base", "main"].map(str::to_owned);
+    pr(&w.tools, Some("second"), &gh_args).unwrap();
+    let args = f.gh_args("pr", "create");
+    assert!(
+        args.contains(
+            "--head\nsecond\n--title\nAdd b\n--body\n- Add b\n- Add c\n--draft\n--base\nmain\n"
+        ),
+        "{args}"
+    );
 }
 
 #[test]

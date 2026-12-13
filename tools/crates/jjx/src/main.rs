@@ -120,7 +120,7 @@ fn main() -> ExitCode {
 
 /// `jj pr`'s bookmark and arguments for gh, from what clap parsed: a `-b` or
 /// `--bookmark` among the arguments for gh is the bookmark too (`jj pr
-/// --draft -b feat`). Otherwise gh would take `-b feat` as the pull
+/// --draft -b feat`, also `-bfeat` and `-b=feat`). Otherwise gh would take `-b feat` as the pull
 /// request's body, or not see it at all when the pull request is open.
 /// The last `verbatim` arguments, those after `--`, are all for gh.
 fn pr_args(
@@ -143,6 +143,11 @@ fn pr_args(
             bookmarks.push(name.clone());
         } else if let Some(name) = arg.strip_prefix("--bookmark=") {
             bookmarks.push(name.to_owned());
+        } else if let Some(name) = arg.strip_prefix("-b")
+            && !arg.starts_with("--")
+        {
+            // `-bfeat` and `-b=feat`, as clap reads them.
+            bookmarks.push(name.strip_prefix('=').unwrap_or(name).to_owned());
         } else {
             gh_args.push(arg.clone());
         }
@@ -216,6 +221,10 @@ mod tests {
             &["pr", "--draft", "-b", "feat"][..],
             &["pr", "--draft", "--bookmark", "feat"],
             &["pr", "--draft", "--bookmark=feat"],
+            &["pr", "--draft", "-bfeat"],
+            &["pr", "--draft", "-b=feat"],
+            &["pr", "-bfeat", "--draft"],
+            &["pr", "-b=feat", "--draft"],
             &["pr", "-b", "feat", "--draft"],
         ] {
             assert_eq!(
