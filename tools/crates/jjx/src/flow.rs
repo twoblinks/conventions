@@ -76,53 +76,127 @@ fn branch_prefix(tools: &Tools) -> String {
 }
 
 /// `jj pr`: push the change on its own bookmark and open a pull request
-/// against the branch it is based on, or print the open one.
+/// against the branch it is based on, or print the open one. Without
+/// `name`, changes on top of a bookmark go to that bookmark and so into its
+/// open pull request: it says so before it pushes. A `name` that is not the
+/// bookmark below starts a pull request against the closest branch below
+/// that has an open one. A `--base` in `gh_args` is the base.
 pub(crate) fn pr(tools: &Tools, name: Option<&str>, gh_args: &[String]) -> Result<(), String> {
     let target = pushable(tools)?;
     let trunk = trunk_name(tools)?;
-    let name = if let Some(name) = name {
-        name.to_owned()
-    } else {
-        match own_bookmarks(tools, &target, &trunk)?.as_slice() {
-            [] => format!(
-                "{}{}",
-                branch_prefix(tools),
-                log(tools, &target, r#""push-" ++ change_id.short()"#)?
-            ),
-            [one] => one.clone(),
-            several => {
-                return Err(format!(
-                    "several bookmarks below the change ({}); pick one: jj pr -b <name>",
-                    several.join(", ")
-                ));
-            }
-        }
-    };
-    push(tools, Some(&name))?;
-
     let repo = github_repo(tools)?;
-    let base = fork_branch(tools, &trunk)?.unwrap_or(trunk);
-    let open = tools.gh(&[
-        "pr", "list", "--repo", &repo, "--head", &name, "--state", "open", "--json", "url",
-    ])?;
-    if let Some(url) = first_url(&open)? {
+    let (name, moved) = pr_bookmark(tools, &target, &trunk, name)?;
+    if let Some(url) = open_pr(tools, &repo, &name)? {
+        if moved {
+            eprintln!("jjx: {}", joins_open_pr(&name, &url, &branch_prefix(tools)));
+        }
+        push(tools, Some(&name))?;
         println!("{url}");
         return Ok(());
     }
-    let descriptions = log_reversed(
-        tools,
-        &format!("{}..{target}", at_origin(&base)),
-        r#"description ++ "\0""#,
-    )?;
+
+    // Before the push: a base that cannot be used leaves nothing behind.
+    let base = base_arg(gh_args);
+    let (base, range) = if let Some(base) = base {
+        if resolves(
+            tools,
+            &format!("::{target}- & bookmarks(exact:{})", quote(&base)),
+        ) {
+            same_on_origin(tools, &base)?;
+        }
+        let on_origin = at_origin(&base);
+        let from = if resolves(tools, &on_origin) {
+            on_origin
+        } else {
+            "trunk()".to_owned()
+        };
+        (None, format!("{from}..{target}"))
+    } else if let Some(below) = branch_below(tools, &repo, &target, &name, &trunk)? {
+        same_on_origin(tools, &below)?;
+        let range = format!("{}..{target}", quote(&below));
+        (Some(below), range)
+    } else {
+        let base = fork_branch(tools, &trunk)?.unwrap_or(trunk);
+        let range = format!("{}..{target}", at_origin(&base));
+        (Some(base), range)
+    };
+    push(tools, Some(&name))?;
+
+    let descriptions = log_reversed(tools, &range, r#"description ++ "\0""#)?;
     let (title, body) = title_and_body(&descriptions);
-    let mut args = vec![
-        "pr", "create", "--repo", &repo, "--head", &name, "--base", &base, "--title", &title,
-        "--body", &body,
-    ];
+    let mut args = vec!["pr", "create", "--repo", &repo, "--head", &name];
+    if let Some(base) = &base {
+        args.extend(["--base", base]);
+        eprintln!("jjx: gh pr create --head {name} --base {base}");
+    } else {
+        eprintln!("jjx: gh pr create --head {name}");
+    }
+    args.extend(["--title", &title, "--body", &body]);
     args.extend(gh_args.iter().map(String::as_str));
-    eprintln!("jjx: gh pr create --head {name} --base {base}");
     print!("{}", tools.gh(&args)?);
     Ok(())
+}
+
+/// The bookmark that `jj pr` pushes, and whether that moves a bookmark up
+/// that the user did not name: `name`, else the closest bookmark below
+/// `target`, else a new one.
+fn pr_bookmark(
+    tools: &Tools,
+    target: &str,
+    trunk: &str,
+    name: Option<&str>,
+) -> Result<(String, bool), String> {
+    if let Some(name) = name {
+        return Ok((name.to_owned(), false));
+    }
+    match own_bookmarks(tools, target, trunk)?.as_slice() {
+        [] => Ok((
+            format!(
+                "{}{}",
+                branch_prefix(tools),
+                log(tools, target, r#""push-" ++ change_id.short()"#)?
+            ),
+            false,
+        )),
+        [one] => Ok((
+            one.clone(),
+            !resolves(tools, &format!("{target} & {}", quote(one))),
+        )),
+        several => Err(format!(
+            "several bookmarks below the change ({}); pick one: jj pr -b <name>",
+            several.join(", ")
+        )),
+    }
+}
+
+/// Refuses `base`, a bookmark below the change, as a pull request's base
+/// when it is not what origin has: the pull request would show the
+/// changes below it too, and take its title from them.
+fn same_on_origin(tools: &Tools, base: &str) -> Result<(), String> {
+    if resolves(tools, &format!("{} & {}", quote(base), at_origin(base))) {
+        return Ok(());
+    }
+    Err(format!(
+        "bookmark {base}, the base of the pull request, differs from origin's: the \
+         pull request would show its changes too. Push it first: jj git push -b {base}"
+    ))
+}
+
+/// The base that the arguments for `gh pr create` name: `--base` or `-B`,
+/// the last one as gh takes it.
+fn base_arg(gh_args: &[String]) -> Option<String> {
+    let mut base = None;
+    let mut args = gh_args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--base" || arg == "-B" {
+            base = args.next().cloned().or(base);
+        } else if let Some(value) = arg.strip_prefix("--base=") {
+            base = Some(value.to_owned());
+        } else if let Some(value) = arg.strip_prefix("-B") {
+            base = Some(value.strip_prefix('=').unwrap_or(value).to_owned());
+        }
+    }
+    base
 }
 
 /// `jj sync`: fetch and rebase the stack below `@` onto the latest `base`,
@@ -525,6 +599,46 @@ fn trunk_name(tools: &Tools) -> Result<String, String> {
         .map(str::to_owned)
         .or_else(|| names.into_iter().next())
         .ok_or_else(|| "trunk() has no bookmark on origin".to_owned())
+}
+
+/// The open pull request of branch `name`: its URL.
+fn open_pr(tools: &Tools, repo: &str, name: &str) -> Result<Option<String>, String> {
+    let open = tools.gh(&[
+        "pr", "list", "--repo", repo, "--head", name, "--state", "open", "--json", "url",
+    ])?;
+    first_url(&open)
+}
+
+/// What `jj pr` says before it moves `bookmark` up, which puts the changes
+/// on top into its open pull request at `url`. New branches start with
+/// `prefix` (`CONVENTIONS_BRANCH_PREFIX`).
+fn joins_open_pr(bookmark: &str, url: &str, prefix: &str) -> String {
+    format!(
+        "adding the changes on top of bookmark {bookmark} to its open pull request {url}; \
+         for a pull request of their own, stacked on it: jj pr -b {prefix}<name>"
+    )
+}
+
+/// The base of a pull request for bookmark `head` at `rev` in a stack of
+/// pull requests: the closest bookmark on a change below `rev` that has an
+/// open pull request. Not trunk, and not bookmarks behind it. Others are
+/// no base: a branch without a pull request, or a merged one that is still
+/// on origin.
+fn branch_below(
+    tools: &Tools,
+    repo: &str,
+    rev: &str,
+    head: &str,
+    trunk: &str,
+) -> Result<Option<String>, String> {
+    let below = format!("::{rev}- & bookmarks() ~ ::trunk()");
+    // Newest first.
+    for name in lines(&log(tools, &below, NAMES)?) {
+        if name != head && name != trunk && open_pr(tools, repo, &name)?.is_some() {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
 }
 
 /// The branch on origin the stack forked from, when it is not trunk.
