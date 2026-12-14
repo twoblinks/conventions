@@ -97,6 +97,7 @@
           withJj = eval onSettings {
             enable = true;
             package = jjx;
+            jujutsu = config.packages.jujutsu;
             branchPrefix = null;
           };
           off = eval { } { enable = false; };
@@ -159,7 +160,9 @@
               and index("jj restore *") and index("jj abandon *") and index("jj op restore *")
               and (index("jj") | not) and (index("jj *") | not)
               and (index("jj config *") | not) and (index("jj bookmark *") | not)' "$j"
-            jq -e '.hooks.PreToolUse[0].hooks[0].command | endswith("/bin/agent-hook --jj-workspaces")' "$j"
+            jq -e --arg jj "${lib.getExe config.packages.jujutsu}" \
+              '.hooks.PreToolUse[0].hooks[0].command | endswith("/bin/agent-hook --jj-workspaces --jj " + $jj)' "$j"
+            jq -e '.hooks.PreToolUse[0].matcher | split("|") | index("Bash") and index("Write") and index("EnterWorktree")' "$j"
             hook=$(jq -er '.hooks.PreToolUse[] | select(.matcher | startswith("Bash|")) | .hooks[0].command' "$j")
             # Exit status of the hook for a tool call (the unit tests cover
             # the cases; this runs the installed command).
@@ -179,6 +182,43 @@
             [ "$(status "$(bashCall 'gh pr create --body-file /tmp/pr.md')")" = 2 ]
             [ "$(status '{"tool_name": "Write", "tool_input": {"file_path": "/tmp/pr.md"}}')" = 2 ]
             [ "$(status '{"tool_name": "Write", "tool_input": {"file_path": "/w/.scratch/pr.md"}}')" = 0 ]
+            # EnterWorktree into a jj workspace as `jjx wt` makes it: allowed
+            # on main's head, not on an old commit of main or one off main.
+            export HOME=$(mktemp -d) JJ_CONFIG=$(mktemp)
+            printf '%s\n' 'user.name = "t"' 'user.email = "t@example.org"' \
+              'revset-aliases."trunk()" = "main"' > "$JJ_CONFIG"
+            r=$(mktemp -d)/repo
+            jj="${lib.getExe config.packages.jujutsu} --quiet"
+            $jj git init --no-colocate "$r"
+            (
+              cd "$r"
+              JJ_TIMESTAMP=2020-01-01T00:00:00Z $jj describe -m old
+              $jj new -m recent
+              $jj bookmark create main -r @
+              $jj new -m side 'description(substring:old)'
+              mkdir .worktrees
+              for w in topic:main stale:'description(substring:old)' side:'description(substring:side)'; do
+                $jj workspace add --name "''${w%%:*}" -r "''${w#*:}" ".worktrees/''${w%%:*}"
+                echo "gitdir: x" > ".worktrees/''${w%%:*}/.git"
+              done
+            )
+            enter() {
+              jq -nc --arg p "$1" --arg cwd "''${2:-$r}" '{tool_name: "EnterWorktree", tool_input: {path: $p}, cwd: $cwd}' | ''${3:-$hook}
+            }
+            enter "$r/.worktrees/topic" | jq -e '.hookSpecificOutput.permissionDecision == "allow"'
+            # For age and for trunk, as jj answers the hook.
+            answer() {
+              $jj --ignore-working-copy -R "$r/.worktrees/$1" log --no-graph -r @- \
+                -T 'self.contained_in("::trunk()") ++ " " ++ committer.timestamp().format("%s")'
+            }
+            [ "$(answer stale)" = "true 1577836800" ]
+            [ "$(answer side | cut -d' ' -f1)" = false ]
+            [ -z "$(enter "$r/.worktrees/stale")" ]
+            [ -z "$(enter "$r/.worktrees/side")" ]
+            [ -z "$(enter "$r")" ]
+            # Not from outside the repository, nor without the jj module.
+            [ -z "$(enter "$r/.worktrees/topic" /)" ]
+            [ -z "$(enter "$r/.worktrees/topic" "$r" "$(jq -er '.hooks.PreToolUse[0].hooks[0].command' "$s")")" ]
 
             ops=$(sed -n 's/.*--settings \([^ ]*\) .*/\1/p' ${claudeOps}/bin/claude-ops)
             grep -q '^exec claude-default --settings ' ${claudeOps}/bin/claude-ops

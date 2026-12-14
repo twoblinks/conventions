@@ -75,7 +75,10 @@ worktrees the session entered that way, and jj updates git's HEAD and
 index there on every snapshot: without it, each jj command after a file
 change fails with `Failed to reset Git HEAD state` or `Could not acquire
 lock for index file`. Do not work around that with
-`dangerouslyDisableSandbox`. Leave with `ExitWorktree` (action `keep`)
+`dangerouslyDisableSandbox`. The conventions' hook (`agent-hook`) allows
+that call without asking when the path is a jj workspace of the session's
+repository in its `.worktrees/` whose working copy's parent is a trunk
+revision at most 7 days old (`jjx wt` without `-r`, after a fetch). Leave with `ExitWorktree` (action `keep`)
 before `jjx wr`. Inside an entered worktree, Claude Code refuses compound
 commands it cannot check stay inside it: run plain commands from its root
 (a `cd` within it as a call of its own is fine), and use Edit and Write for
