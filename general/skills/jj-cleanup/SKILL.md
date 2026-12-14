@@ -19,8 +19,8 @@ what is provably merged or unused, and report the rest.
    - `jj log -r 'divergent() & mutable()'`
    - `jj log -r 'heads(mutable() & mine()) ~ working_copies()'`: changes
      no workspace is on.
-   - `jj workspace list`, `ls .claude/worktrees/ .worktrees/` (the old
-     location), `git worktree list`.
+   - `jj workspace list`, `ls .claude/worktrees/ .worktrees/` (where
+     `jjx wt` made them before), `git worktree list`.
 4. Remove workspaces, then fix bookmarks, then abandon commits: a git
    branch that a worktree has checked out cannot be deleted.
 5. Report what you left and why, with the command that would finish it.

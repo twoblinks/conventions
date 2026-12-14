@@ -187,7 +187,8 @@ in
             bash -euc '. ${../jj/shell.sh}; cd sub; jt a; [ "$PWD" = "$1/.claude/worktrees/a/sub" ]; jj wt; [ "$PWD" = "$1/sub" ]' - "$root"
             bash -euc '. ${../jj/shell.sh}; cd .claude/worktrees/a/sub; jj wr; [ "$PWD" = "$1/sub" ]' - "$root"
             [ ! -e .claude/worktrees/a ]
-            # A workspace in the old location, `.worktrees`: found and removed.
+            # A workspace in `.worktrees`, where `jj wt` made them before: found
+            # and removed.
             mkdir .worktrees
             echo '*' > .worktrees/.gitignore
             jj workspace add --quiet --name old -r @- .worktrees/old
@@ -196,6 +197,7 @@ in
             jj workspace add --quiet --name old -r @- .worktrees/old
             # bash completion: workspace names after `jt` and `jj wr`, a
             # revision after `-r`, the rest from jj.
+            mkdir -p .claude/worktrees
             jj workspace add --quiet --name named .claude/worktrees/named
             bash -euc '. ${../jj/shell.sh}; . ${../jj/shell.bash}
               c() {
@@ -230,6 +232,7 @@ in
             bash -euc '. ${systemInit}; complete -p jt | grep -q _jj_conventions_bash'
             zsh -efc '. ${systemInit}; (( $+functions[_jj_conventions] )); (( ! $+functions[_jj_conventions_bash] ))'
             zsh -fc '. ${../jj/shell.sh}; . ${../jj/shell.zsh}; jt b; [ "$PWD" = "$1/.claude/worktrees/b" ]; jj wr; [ "$PWD" = "$1" ]' - "$root"
+            [ ! -e .claude/worktrees/b ]
             [ "$(jj workspace list -T 'name ++ "\n"')" = default ]
             jj abandon --quiet 'description("Add .envrc")'
             [ -z "$(jj diff --summary)" ]

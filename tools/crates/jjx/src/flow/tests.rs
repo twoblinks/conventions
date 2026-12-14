@@ -1442,10 +1442,13 @@ fn wr_names_what_a_failed_removal_left_behind() {
 }
 
 #[test]
-fn wr_works_in_the_old_location() {
+fn wr_works_in_worktrees() {
     let f = Fixture::new();
     let w = f.clone("w");
-    // Where `jj wt` made workspaces before.
+    // Both directories there.
+    let new = w.workspace("c", Some("main"));
+    assert!(new.tools.dir.ends_with(".claude/worktrees/c"));
+    // Where `jj wt` made all workspaces before.
     let old = w.tools.dir.join(".worktrees");
     fs::create_dir_all(&old).unwrap();
     fs::write(old.join(".gitignore"), "*\n").unwrap();
@@ -1475,7 +1478,7 @@ fn wr_works_in_the_old_location() {
     );
     workspaces::wr_dir(&a.tools, None, false).unwrap();
     assert!(!a.tools.dir.exists());
-    // A leftover there is named as one in `.claude/worktrees` is.
+    // A leftover in either is named.
     w.jj(&["workspace", "forget", "b"]);
     let b = at(old.join("b"));
     let err = workspaces::wr_dir(&b.tools, None, false).unwrap_err();
@@ -1484,6 +1487,35 @@ fn wr_works_in_the_old_location() {
         "{err}"
     );
     assert!(!err.contains(".claude"), "{err}");
+    w.jj(&["workspace", "forget", "c"]);
+    let err = workspaces::wr_dir(&new.tools, None, false).unwrap_err();
+    assert!(
+        err.contains(".claude/worktrees/c is no workspace any more"),
+        "{err}"
+    );
+}
+
+#[test]
+fn wt_makes_workspaces_in_claude_worktrees() {
+    let f = Fixture::new();
+    let w = f.clone("w");
+    let main = fs::canonicalize(&w.tools.dir).unwrap();
+    let wt = |name, rev| {
+        fs::canonicalize(workspaces::wt_dir(&w.tools, Some(name), rev).unwrap()).unwrap()
+    };
+    assert_eq!(wt("latest", None), main.join(".claude/worktrees/latest"));
+    // Also off trunk.
+    w.change("x", "Local x");
+    assert_eq!(wt("off", Some("@-")), main.join(".claude/worktrees/off"));
+    assert_eq!(
+        fs::read_to_string(main.join(".claude/worktrees/.gitignore")).unwrap(),
+        "*\n"
+    );
+    assert!(!main.join(".worktrees").exists());
+    assert_eq!(w.jj(&["diff", "--summary"]), "");
+    // Claude Code's names for its subagents' worktrees there.
+    let err = workspaces::wt_dir(&w.tools, Some("agent-a1"), None).unwrap_err();
+    assert!(err.contains("`agent-`"), "{err}");
 }
 
 #[test]

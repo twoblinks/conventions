@@ -13,15 +13,15 @@ read [the workflow](../../docs/jj.md#workflow).
   sandbox runs only that form outside it, skill `claude-sandbox`). It
   prints the directory and runs `direnv allow` on each `.envrc` whose
   content direnv already allows in the default workspace. Without jjx:
-  `jj workspace add --name <topic> -r <base> .claude/worktrees/<topic>`.
-  Workspaces in `.worktrees/`, the old location, keep working. jj
+  `jj workspace add --name <topic> -r <base> .claude/worktrees/<topic>`. jj
   0.46 or later (the dev shell's) makes it colocated, with a `.git` file;
   tools need that. Then run every command there, including `direnv allow`
   for the other `.envrc` files. Claude Code on a Mac enters it with
   the tool `EnterWorktree` (`path`: the workspace's root, as `jjx wt`'s
   hint names it), not `cd`, and leaves it with `ExitWorktree` (`keep`)
   before `jjx wr`: otherwise jj fails in its sandbox (skill
-  `claude-sandbox`).
+  `claude-sandbox`). Workspaces in `.worktrees/`, where `jjx wt` made
+  them before, keep working.
 - A git repository without `.jj`, or a jj workspace without `.git`: enter
   its dev shell once (it colocates, see the `jj` flake module) or run
   `jj git init --colocate` / `jj git colocation enable`.

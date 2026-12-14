@@ -13,12 +13,13 @@ use super::{quote, resolves};
 use crate::run::Tools;
 
 /// Where `jj wt` makes workspaces, in the default workspace's root: where
-/// Claude Code also puts its worktrees, and enters one with `EnterWorktree`
-/// without asking. It ignores itself with a `.gitignore` of `*`, so
-/// repositories need no entry.
+/// Claude Code also puts its own worktrees, and enters one with
+/// `EnterWorktree` without asking. It ignores itself with a `.gitignore` of
+/// `*`, so repositories need no entry.
 pub(crate) const DIR: &str = ".claude/worktrees";
-/// Where `jj wt` made workspaces before. Those keep working wherever jj
-/// knows them; `jj wr` also recognizes a leftover directory there.
+/// Where `jj wt` made workspaces before, and other tools make theirs. Those
+/// keep working wherever jj knows them; `jj wr` also recognizes a leftover
+/// directory there.
 pub(crate) const OLD_DIR: &str = ".worktrees";
 
 /// `jj wt`: print the directory of workspace `name` that matches the
@@ -108,26 +109,40 @@ fn wt_root(tools: &Tools, name: Option<&str>, rev: Option<&str>) -> Result<PathB
     if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
         return Err(format!("not a workspace name: {name:?}"));
     }
-    let dir = main.join(DIR);
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    // Before the workspace: else the default workspace snapshots its files.
-    let ignore = dir.join(".gitignore");
-    if !ignore.exists() {
-        fs::write(&ignore, "*\n").map_err(|e| format!("{}: {e}", ignore.display()))?;
+    // Claude Code names its subagents' worktrees in `.claude/worktrees` so.
+    if name.starts_with("agent-") {
+        return Err(format!(
+            "not a workspace name: {name:?}; names that start with `agent-` are Claude Code's"
+        ));
     }
-    let path = dir.join(name);
-    if path.exists() {
-        return Err(format!("{} exists but is no workspace", path.display()));
+    for dir in [DIR, OLD_DIR] {
+        let path = main.join(dir).join(name);
+        if path.exists() {
+            return Err(format!("{} exists but is no workspace", path.display()));
+        }
     }
-    let path_arg = utf8(&path)?;
     let rev = if let Some(rev) = rev {
         rev
     } else {
         tools.jj_run(&["git", "fetch"])?;
         "trunk()"
     };
+    let path = ignoring_dir(&main.join(DIR))?.join(name);
+    let path_arg = utf8(&path)?;
     tools.jj_run(&["workspace", "add", "--name", name, "-r", rev, path_arg])?;
     Ok(path)
+}
+
+/// `dir`, made, with a `.gitignore` of `*`.
+fn ignoring_dir(dir: &Path) -> Result<PathBuf, String> {
+    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", dir.display());
+    fs::create_dir_all(dir).map_err(|e| fail(&e))?;
+    // Before the workspace: else the default workspace snapshots its files.
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        fs::write(&ignore, "*\n").map_err(|e| format!("{}: {e}", ignore.display()))?;
+    }
+    Ok(dir.to_path_buf())
 }
 
 /// `jj wr`: remove workspace `name`, by default the current one: forget it
@@ -283,7 +298,7 @@ fn subdir(tools: &Tools) -> PathBuf {
     }
 }
 
-/// The directory in `.claude/worktrees` (or the old `.worktrees`) of the
+/// The directory in `.claude/worktrees` or `.worktrees` of the
 /// default workspace at `main` that the current directory is in, if it is
 /// no workspace any more: it has no `.git` (`jj workspace forget` deletes
 /// it), and no `.jj` or one of a workspace that jj has forgotten. For

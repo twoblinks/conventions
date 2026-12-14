@@ -99,7 +99,8 @@ let
     # sandbox, with the form that runs outside it (`jjx wt`, `jjx wr`).
     # With the jj module, `EnterWorktree` into a jj workspace of the
     # session's repository under `.claude/worktrees/` (as `jjx wt` makes
-    # them; Claude Code does not ask there anyway) or the old `.worktrees/`
+    # them; Claude Code does not ask there anyway, on any revision) or
+    # `.worktrees/` (where `jjx wt` made them before)
     # runs without a prompt when its working copy's parents are on trunk
     # and at most 7 days old; the hook asks the module's jj (`--jj`), not
     # one from PATH, and without it makes no such decision.

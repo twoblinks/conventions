@@ -129,12 +129,13 @@ since the last snapshot in a divergent commit.
 
 Workspaces: `jj wt feat` changes to the workspace `feat`, wherever it is,
 e.g. in `.worktrees/`, where `jj wt` made them before. When there is none
-it makes it in `.claude/worktrees/feat` of the default workspace, next to
-Claude Code's own worktrees, so that Claude Code enters it without asking
-(`EnterWorktree`): it fetches and starts it on `trunk()`, or on `-r rev`
-without fetching. Changing to an existing workspace does not fetch.
-`.claude/worktrees/` ignores itself with a `.gitignore` of `*`, so
-repositories need no entry. `jj wt` alone
+it fetches and makes it on `trunk()`, or on `-r rev` without fetching, in
+the default workspace's `.claude/worktrees/feat`, where Claude Code enters
+it without asking (`EnterWorktree`, [claude-sandbox](claude-sandbox.md)).
+`.claude/worktrees/` is shared with Claude Code's own worktrees, so
+`jj wt` refuses names that start with `agent-`, Claude Code's. Changing to
+an existing workspace does not fetch. `.claude/worktrees/` ignores itself
+with a `.gitignore` of `*`, so repositories need no entry. `jj wt` alone
 goes back to the default workspace. `jt` is short for `jj wt`. From a
 subdirectory, it changes to the same one in the other workspace, or the
 closest one above it that exists there; `jj wr` too. With direnv, it allows
@@ -163,9 +164,9 @@ directories and immutable files (`chflags uchg`, `chattr +i`): should
 deleting fail on those, the workspace is forgotten anyway; `jj wr` and
 `jj tidy` still delete its external build directories (unless `jj wr
 --keep-external-cargo-cache`) and say to delete the rest by hand. In
-such a leftover directory in `.claude/worktrees/` (or the old
-`.worktrees/`), `jj wr` says that it is no workspace any more and lists
-what it cannot delete there.
+such a leftover directory in `.claude/worktrees/` (or `.worktrees/`,
+where `jj wt` made them before), `jj wr` says that it is no workspace any
+more and lists what it cannot delete there.
 
 `jj wr` and `jj tidy` also delete cargo's build directories of the
 workspace that lie outside of it, e.g. with `build.build-dir =

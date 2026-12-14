@@ -1,11 +1,14 @@
 //! `EnterWorktree` into a jj workspace that `jjx wt` made: allowed without
-//! asking. Such a workspace is `<root>/.claude/worktrees/<name>` (or
-//! `<root>/.worktrees/<name>`, where `jjx wt` made them before), colocated
-//! (a `.git` file) and of the same repository as `<root>` (its `.jj/repo`
-//! file points to `<root>/.jj/repo`), and the session works in a workspace
-//! of the same repository: `<root>` or another one of its workspaces.
-//! Claude Code itself enters a directory in `.claude/worktrees/` without
-//! asking; the decision matters for the old location.
+//! asking. Such a workspace is `<root>/.worktrees/<name>` or
+//! `<root>/.claude/worktrees/<name>`, colocated (a `.git` file) and of the
+//! same repository as `<root>` (its `.jj/repo` file points to
+//! `<root>/.jj/repo`), and the session works in a workspace of the same
+//! repository: `<root>` or another one of its workspaces.
+//! Claude Code itself enters a directory in `.claude/worktrees/`, where
+//! `jjx wt` makes them, without asking, on any revision (it loads that
+//! revision's `.claude/settings.json` and hooks: accepted); so the rule
+//! below matters only for workspaces left in `.worktrees/`, where `jjx wt`
+//! made them before.
 //! Its working copy's recorded parents are recent trunk revisions, so the
 //! workspace started from recent trunk, not from any revision. Changes in
 //! the working copy itself are not checked: the sandbox's write rules keep
@@ -284,7 +287,7 @@ mod tests {
         fs::write(ws.join(".git"), "gitdir: x\n").unwrap();
         assert!(allows(path(&ws), &root).is_some());
         assert!(allows(".claude/worktrees/new", &root).is_some());
-        // From one in the old location, and back.
+        // From one in `.worktrees`, and back.
         let old = root.join(".worktrees/topic");
         assert!(allows(path(&ws), &old).is_some());
         assert!(allows(path(&old), &ws).is_some());
@@ -294,6 +297,38 @@ mod tests {
         fs::write(elsewhere.join(".jj/repo"), "../../../../.jj/repo").unwrap();
         fs::write(elsewhere.join(".git"), "gitdir: x\n").unwrap();
         assert_eq!(allows(path(&elsewhere), &root), None);
+    }
+
+    #[test]
+    fn asks_for_odd_paths_in_claude_worktrees() {
+        let (dir, root) = repo();
+        let repo = root.join(".jj/repo");
+        let workspace = |ws: &Path| {
+            fs::create_dir_all(ws.join(".jj")).unwrap();
+            fs::write(ws.join(".jj/repo"), path(&repo)).unwrap();
+            fs::write(ws.join(".git"), "gitdir: x\n").unwrap();
+        };
+        let ws = root.join(".claude/worktrees/new");
+        workspace(&ws);
+        assert!(allows(path(&ws), &root).is_some());
+        // Out of it with `..`.
+        workspace(&root.join(".claude/x"));
+        assert_eq!(allows(".claude/worktrees/../x", &root), None);
+        // A link there to a workspace elsewhere.
+        let elsewhere = dir.path().join("elsewhere");
+        workspace(&elsewhere);
+        std::os::unix::fs::symlink(&elsewhere, root.join(".claude/worktrees/link")).unwrap();
+        assert_eq!(allows(".claude/worktrees/link", &root), None);
+        // In a workspace's own `.claude/worktrees`.
+        let nested = ws.join(".claude/worktrees/y");
+        workspace(&nested);
+        assert_eq!(allows(path(&nested), &root), None);
+        // In a subdirectory's, also of its own repository.
+        let sub = root.join("sub/.claude/worktrees/w");
+        workspace(&sub);
+        assert_eq!(allows(path(&sub), &root), None);
+        fs::create_dir_all(root.join("sub/.jj/repo")).unwrap();
+        assert_eq!(allows(path(&sub), &root), None);
     }
 
     #[test]

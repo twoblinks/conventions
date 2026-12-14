@@ -112,7 +112,7 @@ _: {
             [ "$(tmux display -p -t "$(pane other)" '#{pane_current_path}')" = "$repo" ]
             typed other 'jt other && claude'
             [ "$(cat "$TMPDIR/err")" = "asession: $repo/.claude/worktrees/gone/sub is gone: starting from $repo" ]
-            # The same from the old location, `.worktrees`.
+            # The same from `.worktrees`, where `jj wt` made them before.
             cd "$repo"
             mkdir .worktrees
             jj -R "$repo" workspace add "$repo/.worktrees/gone" 2> /dev/null
