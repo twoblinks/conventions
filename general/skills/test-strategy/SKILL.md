@@ -22,5 +22,21 @@ description: Choose tests, audit coverage, or improve test infrastructure; balan
   per-crate derivations), so unrelated edits keep their cache entries.
   Build settings follow the skill [rust-build](../rust-build/SKILL.md).
 
+## Tests under load
+
+To find tests that fail only when the machine is busy, starve the tests,
+not the machine: run them in a group of processes with a CPU limit. Do
+not start busy loops or other load beside them: the host is shared, and
+other sessions' builds, tests and measurements slow down or fail with it.
+
+- Linux with systemd: `systemd-run --user --scope -q -p CPUQuota=200%
+  -p AllowedCPUs=0-3 -- <command>`, where the command runs several
+  copies of the test binary at once. Everything in the scope shares two
+  cores' worth of time on four CPUs. `-p TasksMax=<n>` also limits
+  threads and processes, for a test of what happens when none can start.
+- Elsewhere: a container with a CPU limit.
+- Say in the brief of a sub-agent or reviewer that is to run such tests
+  how it limits them.
+
 Use the project's checks. Independent review and PR follow-through follow
 the rule [pull-requests](../../rules/pull-requests.md).
