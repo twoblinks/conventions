@@ -293,6 +293,62 @@ fn pr_skips_merged_bookmarks_behind_trunk() {
 }
 
 #[test]
+fn pr_push_and_pull_skip_bookmarks_on_trunk() {
+    let f = Fixture::new();
+    let w = f.clone("w");
+    // Someone else's local bookmark on trunk itself, never pushed.
+    w.jj(&["bookmark", "create", "stray", "-r", "main"]);
+    on(&w.tools, None).unwrap();
+    // On trunk, `jj pull` has no branch of its own to pull.
+    pull(&w.tools, None).unwrap();
+    w.change("b", "Add b");
+    pr(&w.tools, None, &[]).unwrap();
+    let args = f.gh_args("pr", "create");
+    assert!(args.contains("--head\npush-"), "{args}");
+    assert!(resolves(&w.tools, "stray & trunk()"), "{:?}", w.graph());
+    assert!(!resolves(&w.tools, "stray@origin"));
+
+    // `jj push` moves neither: it names the bookmark on trunk.
+    let w = f.clone("w2");
+    w.jj(&["bookmark", "create", "stray", "-r", "main"]);
+    on(&w.tools, None).unwrap();
+    w.change("c", "Add c");
+    assert_eq!(
+        push(&w.tools, None).unwrap_err(),
+        "bookmark stray is on trunk: jj pr for a new branch, or jj push -b stray if stray is new"
+    );
+    assert_eq!(f.origin_log("main"), ["init"]);
+    assert!(resolves(&w.tools, "stray & main & trunk()"));
+    assert!(!resolves(&w.tools, "stray@origin"));
+}
+
+#[test]
+fn push_names_a_new_branch_on_trunk() {
+    let f = Fixture::new();
+    let w = f.clone("w");
+    on(&w.tools, None).unwrap();
+    // A branch made on trunk before its first change, as `git switch -c`.
+    w.jj(&["bookmark", "create", "feat", "-r", "@-"]);
+    w.change("b", "Add b");
+    assert_eq!(
+        push(&w.tools, None).unwrap_err(),
+        "bookmark feat is on trunk: jj pr for a new branch, or jj push -b feat if feat is new"
+    );
+    assert!(resolves(&w.tools, "main & trunk()"));
+    assert_eq!(f.origin_log("main"), ["init"]);
+    w.jj(&["bookmark", "create", "other", "-r", "main"]);
+    assert_eq!(
+        push(&w.tools, None).unwrap_err(),
+        "bookmarks feat, other are on trunk: jj pr for a new branch, or jj push -b <name> if it is new"
+    );
+    assert_eq!(push(&w.tools, Some("feat")).unwrap(), "feat");
+    assert_eq!(f.origin_log("feat"), ["Add b", "init"]);
+    // From then on, it is the change's own.
+    w.change("c", "Add c");
+    assert_eq!(push(&w.tools, None).unwrap(), "feat");
+}
+
+#[test]
 fn pr_on_stacked_branch_targets_it() {
     let f = Fixture::new();
     let other = f.clone("other");
@@ -528,10 +584,20 @@ fn sync_drops_merged_changes() {
     sync(&w.tools, None).unwrap();
     assert_eq!(w.graph(), ["|", "Add b (#1) | feat,main", "init |"]);
 
-    // The next change goes to the branch, not to trunk.
+    // The merged branch is on trunk now: the next change goes neither to
+    // it nor to trunk without being named.
     w.change("c", "Add c");
-    assert_eq!(push(&w.tools, None).unwrap(), "feat");
+    assert_eq!(
+        push(&w.tools, None).unwrap_err(),
+        "bookmark feat is on trunk: jj pr for a new branch, or jj push -b feat if feat is new"
+    );
     assert_eq!(f.origin_log("main"), ["Add b (#1)", "init"]);
+    assert_eq!(f.origin_log("feat"), ["Add b", "init"]);
+    // `jj pr` starts a new branch for it.
+    pr(&w.tools, None, &[]).unwrap();
+    let args = f.gh_args("pr", "create");
+    assert!(args.contains("--head\npush-"), "{args}");
+    assert_eq!(f.origin_log("feat"), ["Add b", "init"]);
 }
 
 #[test]

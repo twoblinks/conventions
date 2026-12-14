@@ -31,8 +31,9 @@ their exit code in red, commands over a second their duration.
 
 In a jj workspace (`.jj`, also colocated with `.git`), the closest bookmark
 and jj's change instead of git's branch and status: `⎇ feat* jj kmqr Fix the
-parser…`. The bookmark is the nearest one at or below the working copy, not
-behind trunk: the one `jj push` and `jj pull` pick (see [jj.md](jj.md)).
+parser…`. The bookmark is the one `jj push` picks (see [jj.md](jj.md)): the
+nearest at or below the working copy that is not on a commit of trunk, else
+those on trunk's commit, such as `main` for a change directly on trunk.
 Several on that change are listed, `feat,other`, and `jj push` then asks
 which; `*` marks one that differs from its remote bookmark. A bookmark
 never pushed has no `*`. The change is the shortest change ID prefix and

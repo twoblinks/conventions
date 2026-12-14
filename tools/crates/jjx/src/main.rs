@@ -23,10 +23,12 @@ struct Cli {
 enum Command {
     /// Fetch and start a new change on BOOKMARK@origin (default: trunk).
     On { bookmark: Option<String> },
-    /// Move the closest bookmark (or NAME) to the nearest described change
-    /// and push it.
+    /// Move the closest bookmark not on trunk (or NAME) to the nearest
+    /// described change and push it; without one, trunk's bookmark when it
+    /// is alone there.
     Push {
-        /// Bookmark to create or move instead of the closest one.
+        /// Bookmark to create or move instead of the closest one not on
+        /// trunk.
         #[arg(short, long)]
         bookmark: Option<String>,
     },
@@ -36,8 +38,9 @@ enum Command {
     /// open pull request, the change goes into that one, unless `-b` names
     /// a new bookmark: then it gets a pull request against that branch.
     Pr {
-        /// Bookmark to push instead of the closest one; a new one starts a
-        /// pull request of its own. Also after the arguments for gh.
+        /// Bookmark to push instead of the closest one not on trunk; a new
+        /// one starts a pull request of its own. Also after the arguments
+        /// for gh.
         #[arg(short, long)]
         bookmark: Option<String>,
         /// Further arguments for `gh pr create`, e.g. `--draft`. After
@@ -50,8 +53,8 @@ enum Command {
     /// Fetch and rebase the stack onto BASE@origin (default: the branch it
     /// forked from, else trunk).
     Sync { base: Option<String> },
-    /// Fetch a branch (default: the closest bookmark) or pull request
-    /// number, track it and put the local changes on top.
+    /// Fetch a branch (default: the closest bookmark not on trunk) or pull
+    /// request number, track it and put the local changes on top.
     Pull { target: Option<String> },
     /// Fetch and abandon the local changes that are already on trunk (e.g.
     /// squash-merged); other changes stay where they are. Then offer to

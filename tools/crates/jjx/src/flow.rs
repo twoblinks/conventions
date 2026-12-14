@@ -28,11 +28,11 @@ pub(crate) fn on(tools: &Tools, bookmark: Option<&str>) -> Result<(), String> {
     tools.jj_run(&["new", &dest])
 }
 
-/// `jj push`: move the bookmark (`name`, or the closest one below) to the
-/// nearest pushable commit and push it. Below a merged branch, trunk and the
-/// branch share a commit: then only the branch moves. Several bookmarks on
-/// the closest commits are an error: it pushes one. Returns the pushed
-/// bookmark.
+/// `jj push`: move the bookmark (`name`, or the closest one below that is
+/// not on trunk) to the nearest pushable commit and push it. Without one,
+/// trunk's bookmark when it is the closest and alone (`trunk_fallback`).
+/// Several bookmarks on the closest commits are an error: it pushes one.
+/// Returns the pushed bookmark.
 pub(crate) fn push(tools: &Tools, name: Option<&str>) -> Result<String, String> {
     let target = pushable(tools)?;
     let name = if let Some(name) = name {
@@ -41,18 +41,7 @@ pub(crate) fn push(tools: &Tools, name: Option<&str>) -> Result<String, String> 
         let trunk = trunk_name(tools)?;
         match own_bookmarks(tools, &target, &trunk)?.as_slice() {
             [one] => one.clone(),
-            [] if resolves(
-                tools,
-                &format!(
-                    "{} & bookmarks(exact:{})",
-                    closest_bookmarked(&target),
-                    quote(&trunk)
-                ),
-            ) =>
-            {
-                trunk
-            }
-            [] => return Err("no bookmark below the change; name one: jj push -b <name>".into()),
+            [] => trunk_fallback(tools, &target, trunk)?,
             several => {
                 return Err(format!(
                     "several bookmarks below the change ({}); pick one: jj push -b <name>",
@@ -139,7 +128,7 @@ pub(crate) fn pr(tools: &Tools, name: Option<&str>, gh_args: &[String]) -> Resul
 
 /// The bookmark that `jj pr` pushes, and whether that moves a bookmark up
 /// that the user did not name: `name`, else the closest bookmark below
-/// `target`, else a new one.
+/// `target` that is not on trunk, else a new one.
 fn pr_bookmark(
     tools: &Tools,
     target: &str,
@@ -226,7 +215,8 @@ fn sync_here(tools: &Tools, base: Option<&str>) -> Result<(), String> {
 }
 
 /// `jj pull`: fetch `target` (a bookmark or pull request number, by default
-/// the closest bookmark), track it, and put the local changes on top of it.
+/// the closest bookmark not on trunk), track it, and put the local changes
+/// on top of it.
 /// Keeps the other workspaces fresh, like `sync`.
 pub(crate) fn pull(tools: &Tools, target: Option<&str>) -> Result<(), String> {
     workspaces::keeping_fresh(tools, || pull_here(tools, target))
@@ -570,17 +560,42 @@ fn pushable(tools: &Tools) -> Result<String, String> {
     }
 }
 
-/// The closest bookmarks at or below `rev`, except trunk's.
+/// The change's own bookmarks: the closest ones at or below `rev` that are
+/// not on trunk, except trunk's. A bookmark on trunk or behind it is a
+/// merged branch or someone else's, left over locally: never move it.
 fn own_bookmarks(tools: &Tools, rev: &str, trunk: &str) -> Result<Vec<String>, String> {
-    let names = lines(&log(tools, &closest_bookmarked(rev), NAMES)?);
+    let names = lines(&log(
+        tools,
+        &format!("heads(::{rev} & bookmarks() ~ ::trunk())"),
+        NAMES,
+    )?);
     Ok(names.into_iter().filter(|n| n != trunk).collect())
 }
 
-/// The closest commits with bookmarks at or below `rev`, as a revset.
-/// Bookmarks behind trunk are merged branches, left over locally: never
-/// push to them.
-fn closest_bookmarked(rev: &str) -> String {
-    format!("heads(::{rev} & bookmarks() ~ ::trunk()-)")
+/// What `jj push` takes without a bookmark of its own below `target`:
+/// trunk's bookmark, `trunk`, when it is the closest bookmark and alone on
+/// its commit. Another bookmark there, such as a branch just made on trunk
+/// or a merged one, stops it: the change may be meant for that branch,
+/// and trunk's must not move by mistake.
+fn trunk_fallback(tools: &Tools, target: &str, trunk: String) -> Result<String, String> {
+    let closest = format!("heads(::{target} & bookmarks() ~ ::trunk()-)");
+    let names = lines(&log(tools, &closest, NAMES)?);
+    let others: Vec<_> = names.iter().filter(|n| **n != trunk).collect();
+    match others.as_slice() {
+        [] if names.contains(&trunk) => Ok(trunk),
+        [] => Err("no bookmark below the change; name one: jj push -b <name>".into()),
+        [one] => Err(format!(
+            "bookmark {one} is on trunk: jj pr for a new branch, or jj push -b {one} if {one} is new"
+        )),
+        several => Err(format!(
+            "bookmarks {} are on trunk: jj pr for a new branch, or jj push -b <name> if it is new",
+            several
+                .iter()
+                .map(|n| n.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
 }
 
 /// The trunk bookmark's name: from the `trunk()` alias when it names one,

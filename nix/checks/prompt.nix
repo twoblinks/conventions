@@ -6,6 +6,7 @@
   runCommand,
   starship,
   zsh,
+  git,
   jujutsu,
   prompt,
 }:
@@ -18,6 +19,7 @@ runCommand "prompt-check"
     nativeBuildInputs = [
       starship
       zsh
+      git
       jujutsu
     ];
   }
@@ -93,6 +95,21 @@ runCommand "prompt-check"
     jj git init --quiet jjwip
     echo a > jjwip/a
     jj -R jjwip status > /dev/null
+    # With an origin: a change on trunk, without and with another bookmark
+    # on trunk's commit.
+    git init -q --bare -b main origin.git
+    jj git init --quiet jjtrunk
+    echo a > jjtrunk/a
+    jj -R jjtrunk commit --quiet -m init
+    jj -R jjtrunk bookmark create --quiet main -r @-
+    jj -R jjtrunk git remote add origin "$TMPDIR/origin.git"
+    jj -R jjtrunk git push --quiet -b main
+    echo b > jjtrunk/b
+    jj -R jjtrunk describe --quiet -m "On trunk"
+    jj git clone --quiet origin.git jjstray
+    jj -R jjstray bookmark create --quiet stray -r main
+    echo c > jjstray/c
+    jj -R jjstray describe --quiet -m "On trunk too"
     script='
       . '"$share"'/init.sh
       case $STARSHIP_CONFIG in */cloud-pod.toml) ;; *) echo "config: $STARSHIP_CONFIG"; exit 1 ;; esac
@@ -118,6 +135,12 @@ runCommand "prompt-check"
       cd ../../jjwip && __prompt_repo
       case $CONVENTIONS_JJ in ????*" (no description)") ;; *) echo "jj wip: $CONVENTIONS_JJ"; exit 1 ;; esac
       [ -z "''${CONVENTIONS_JJ_BOOKMARK-}" ] || { echo "bookmark in wip: $CONVENTIONS_JJ_BOOKMARK"; exit 1; }
+      # On trunk: the trunk bookmark, which jj push picks; with another one
+      # there both, and jj push asks.
+      cd ../jjtrunk && __prompt_repo
+      [ "$CONVENTIONS_JJ_BOOKMARK" = main ] || { echo "bookmark on trunk: $CONVENTIONS_JJ_BOOKMARK"; exit 1; }
+      cd ../jjstray && __prompt_repo
+      [ "$CONVENTIONS_JJ_BOOKMARK" = main,stray ] || { echo "bookmarks on trunk: $CONVENTIONS_JJ_BOOKMARK"; exit 1; }
       cd .. && __prompt_repo
       [ -z "''${CONVENTIONS_JJ-}" ] || { echo "jj outside: $CONVENTIONS_JJ"; exit 1; }
     '
