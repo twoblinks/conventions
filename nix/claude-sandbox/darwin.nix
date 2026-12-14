@@ -2,7 +2,9 @@
 # managed-settings drop-in that applies to every user and config directory,
 # and `claude-ops` for sessions that may reach remote hosts, and a hook
 # (`agent-hook`) that points agents from shared temporary directories to
-# their workspace's `.scratch/`. With the jj module, also jjx on PATH,
+# their workspace's `.scratch/` and, with the jj module, lets them enter a
+# jj workspace on a recent trunk revision with `EnterWorktree` without
+# asking. With the jj module, also jjx on PATH,
 # `jjx wt` and `jjx wr` outside the sandbox with the hook for their form,
 # and with its `branchPrefix` CONVENTIONS_BRANCH_PREFIX for agents. A
 # daemon removes the shared memory that PostgreSQL leaves in the sandbox,
@@ -93,13 +95,21 @@ let
     # Paths in shared temporary directories (rule `scratch-files`); with
     # the jj module also the jj workspace commands that fail in the
     # sandbox, with the form that runs outside it (`jjx wt`, `jjx wr`).
+    # With the jj module, `EnterWorktree` into a jj workspace of the
+    # session's repository under `.worktrees/` (as `jjx wt` makes them)
+    # runs without a prompt when its working copy's parents are on trunk
+    # and at most 7 days old; the hook asks the module's jj (`--jj`), not
+    # one from PATH, and without it makes no such decision.
     hooks.PreToolUse = [
       {
-        matcher = "Bash|Write|Edit|MultiEdit|NotebookEdit";
+        matcher = "Bash|Write|Edit|MultiEdit|NotebookEdit|EnterWorktree";
         hooks = [
           {
             type = "command";
-            command = "${lib.getExe cfg.hook}" + lib.optionalString jj.enable " --jj-workspaces";
+            command =
+              "${lib.getExe cfg.hook}"
+              + lib.optionalString jj.enable " --jj-workspaces"
+              + lib.optionalString (jj.enable && jj.jujutsu != null) " --jj ${lib.getExe jj.jujutsu}";
           }
         ];
       }
