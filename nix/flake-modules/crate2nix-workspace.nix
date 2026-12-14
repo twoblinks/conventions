@@ -8,8 +8,8 @@
 # repository; a project flake with sources of its own calls it directly.
 # See the skill `rust-build`.
 #
-# `featureUnification = "workspace"` (the default where Cargo.nix takes
-# the argument) resolves the features of the dependencies for all members
+# `featureUnification = "workspace"` (the default where Cargo.nix has the
+# setting) resolves the features of the dependencies for all members
 # together, as `cargo build` at the workspace root does: the members'
 # packages share one derivation of each dependency. The test and clippy
 # graphs share a second feature set, which adds the features that the
@@ -123,19 +123,21 @@
   # top of their source (or its `workspace_member`). Every crate's
   # derivation changes; null builds as without it.
   repository ? null,
-  # How crate2nix resolves the features of the dependencies (the
-  # `featureUnification` argument of Cargo.nix): "workspace", for all
-  # members together, so that their packages share one derivation of each
-  # dependency, and their tests and clippy a second one; "package", for
-  # each member on its own. null: "workspace" where Cargo.nix takes the
-  # argument, "package" for one that does not (written by the released
-  # crate2nix 0.15.0, nixpkgs' crate2nix). "workspace" fails evaluation
-  # for a Cargo.nix without it.
+  # How crate2nix resolves the features of the dependencies (crate2nix's
+  # `featureUnification`): "workspace", for all members together, so that
+  # their packages share one derivation of each dependency, and their
+  # tests and clippy a second one; "package", for each member on its own.
+  # null: "workspace" where Cargo.nix has the setting (an option of
+  # `crate2nixConfig`, or an argument of a Cargo.nix of crate2nix before
+  # nix-community/crate2nix#631), "package" for one that has neither
+  # (written by the released crate2nix 0.15.0, nixpkgs' crate2nix).
+  # "workspace" fails evaluation for a Cargo.nix without it.
   featureUnification ? null,
   # Build with Cargo's profiles instead of the overlay's settings (above):
   # `release`, which must be the standard, for the packages, tests and
   # clippy, and the check `cargo-profile` in `checks`. Needs a Cargo.nix
-  # that takes `applyCargoProfiles`. Every crate's derivation changes.
+  # that takes `crate2nixConfig` or `applyCargoProfiles`. Every crate's
+  # derivation changes.
   # null: on when the root Cargo.toml has a `[profile.release]` table.
   applyCargoProfiles ? null,
   # crate2nix's `crate2nixConfig`: a module or a list of modules, merged
@@ -326,11 +328,14 @@ let
 
   cargoNixFunction = import (root + "/Cargo.nix");
   cargoNixArgs = builtins.functionArgs cargoNixFunction;
-  # The released crate2nix 0.15.0 writes a Cargo.nix without it.
+  # The released crate2nix 0.15.0 writes a Cargo.nix without it, one of
+  # crate2nix after nix-community/crate2nix#631 has it only as an option
+  # of `crate2nixConfig`.
   takesUnification = cargoNixArgs ? featureUnification;
   # A Cargo.nix of crate2nix with `crate2nixConfig` gets the settings
   # below as a module instead of as arguments, which would beat every
-  # module, the workspace's included.
+  # module, the workspace's included (and which a Cargo.nix after
+  # nix-community/crate2nix#631 no longer takes).
   takesConfig = cargoNixArgs ? crate2nixConfig;
   # One generated without crate2nix's library takes it
   # (`"crate2nixLibDefault": false` in crate2nix-generate.json: no default).
@@ -345,13 +350,14 @@ let
       "package";
   unificationArgs =
     assert lib.assertMsg (takesUnification || unification == "package") ''
-      crate2nixWorkspace: ${toString root}/Cargo.nix has no `featureUnification` argument
-      (the released crate2nix 0.15.0, nixpkgs', writes it so). Regenerate it with a crate2nix whose
-      Cargo.nix takes the argument, or pass featureUnification = "package".'';
+      crate2nixWorkspace: ${toString root}/Cargo.nix has neither `crate2nixConfig` nor a
+      `featureUnification` argument (the released crate2nix 0.15.0, nixpkgs', writes it so).
+      Regenerate it with a crate2nix whose Cargo.nix takes `crate2nixConfig`, or pass
+      featureUnification = "package".'';
     lib.optionalAttrs takesUnification { featureUnification = unification; };
   profileArgs = lib.optionalAttrs profilesRequested (
     assert lib.assertMsg ((builtins.functionArgs cargoNixFunction) ? applyCargoProfiles) ''
-      crate2nixWorkspace: ${toString root}/Cargo.nix has no `applyCargoProfiles` argument. Regenerate
+      crate2nixWorkspace: ${toString root}/Cargo.nix has neither `crate2nixConfig` nor an `applyCargoProfiles` argument. Regenerate
       it with a crate2nix that supports Cargo profiles, or keep the build without them:
       applyCargoProfiles = false (crate2nixWorkspace, crate2nixMembers { root; applyCargoProfiles; },
       or conventions.rust.workspace.applyCargoProfiles of flakeModules.rust).'';

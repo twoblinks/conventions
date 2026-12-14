@@ -11,7 +11,7 @@
     }:
     {
       conventions.tools.enable = false;
-      # The dev shell's crate2nix writes Cargo.nix with the argument
+      # The dev shell's crate2nix writes Cargo.nix with the setting
       # (crate2nix.sh): fail on one without it.
       conventions.rust.workspace.featureUnification = "workspace";
       # No dev container for this repository; the module's checks still run.

@@ -197,7 +197,7 @@ Check `rust-bitcode` asserts the flags, builds the fixture with and
 without `lto` and, on Linux, looks for the section `.llvmbc` in a built
 rlib of each.
 
-Per crate, through the arguments of `Cargo.nix`
+Per crate, through the arguments of `Cargo.nix` and its `crate2nixConfig`
 (`import ./Cargo.nix { inherit pkgs; ... }`, which crate2nixWorkspace
 calls; it also passes `crate2nixLib`, without which a `Cargo.nix`
 generated with `"embedLib": false` refuses to evaluate):
@@ -210,19 +210,28 @@ generated with `"embedLib": false` refuses to evaluate):
 - `buildRustCrateForPkgs = pkgs: crate: pkgs.buildRustCrate (crate // ...)`
   for a rule over all crates.
 - `release = false` for a debug build of everything.
+- `crate2nixConfig = { ... }` (a module or a list of modules, merged with
+  `crate2nix-config.nix` next to `Cargo.nix`) for the settings of the
+  whole build, below, and of each crate ("crate2nixConfig").
+  `featureUnification`, `resolverVersion`, the profile settings
+  (`cargoProfile`, `cargoProfiles`, `applyCargoProfiles`,
+  `cargoProfileDefaults`), `dotCargoConfig`, `localCratesSrc` and
+  `localCratesFileset` are options of it only. A `Cargo.nix` of an older
+  crate2nix takes them as arguments instead (from before
+  nix-community/crate2nix#631; 0.15.0, nixpkgs' crate2nix, has neither
+  them nor `crate2nixConfig`): code that imports `Cargo.nix` itself
+  passes them where `builtins.functionArgs` has them, else through
+  `crate2nixConfig`.
 - `featureUnification`: `"package"` (default) resolves the features of
   the dependencies for each member on its own (`cargo build -p <m>`),
   `"workspace"` for all members together (`cargo build` at the workspace
-  root). The released crate2nix 0.15.0 (nixpkgs' crate2nix) writes a
-  Cargo.nix without it; crate2nix's master has it.
+  root).
 - `resolverVersion`: cargo's feature resolver, which `crate2nix
   generate` reads from the workspace's Cargo.toml (`resolver`, else the
   root package's edition) as the default. With "2" or later, build
   dependencies, proc macros and their dependencies get features of their
   own, as with cargo; a crate used in both roles with different features
   builds twice. A virtual workspace without `resolver` gets "1".
-- `crate-config.nix` next to `Cargo.nix`, if present, is passed as
-  `crateConfig`.
 
 ## Workspaces (`pkgs.crate2nixWorkspace`)
 
@@ -361,8 +370,9 @@ the lines into records of compile times.
 
 ### Features (`featureUnification`)
 
-Where Cargo.nix takes the argument, crate2nixWorkspace passes
-`featureUnification = "workspace"` to it (its default, `null`): the
+crate2nixWorkspace sets `featureUnification = "workspace"` (its
+default, `null`), in the module it gives a `Cargo.nix` with
+`crate2nixConfig` or as the argument of an older one that takes it: the
 features of the dependencies are resolved for all members together, as
 `cargo build` and `cargo test` at the workspace root do. buildRustCrate
 hashes a crate's features and its dependencies into its derivation, so
@@ -413,10 +423,11 @@ different features builds twice, and so does every crate above it.
   dev-dependencies and all platforms, so only an upper bound.
 - `featureUnification`: `"package"` resolves each member on its own, like
   `cargo build -p <m>`; `"workspace"` fails evaluation for a Cargo.nix
-  without the argument; `null` picks `"workspace"` where Cargo.nix takes
-  it and `"package"` otherwise, silently. `flakeModules.rust`:
+  without the setting (neither `crate2nixConfig` nor the argument);
+  `null` picks `"workspace"` where Cargo.nix has it and `"package"`
+  otherwise, silently. `flakeModules.rust`:
   `conventions.rust.workspace.featureUnification`. A repository that
-  generates its Cargo.nix with a crate2nix that writes the argument passes
+  generates its Cargo.nix with a crate2nix that has the setting passes
   `"workspace"`, so that a Cargo.nix of the released crate2nix fails
   instead of building every member's dependencies on their own.
 
@@ -516,11 +527,12 @@ applyCargoProfiles = false; }` (in place of `crate2nixMembers src`), or
 with `flakeModules.rust` as `conventions.rust.workspace.applyCargoProfiles
 = false`.
 
-- It passes `applyCargoProfiles = true`, `cargoProfileDefaults = true` and
-  `cargoProfile = "release"` to `Cargo.nix` (crate2nix's "Cargo profiles"
-  documentation): crate2nix passes the flags cargo passes, with cargo's
-  defaults for what the profile leaves out. Evaluation fails for a
-  `Cargo.nix` without these arguments.
+- It sets `applyCargoProfiles = true`, `cargoProfileDefaults = true` and
+  `cargoProfile = "release"` (crate2nix's "Cargo profiles"
+  documentation), in its `crate2nixConfig` module, or as arguments of an
+  older `Cargo.nix` without `crate2nixConfig`: crate2nix passes the flags
+  cargo passes, with cargo's defaults for what the profile leaves out.
+  Evaluation fails for a `Cargo.nix` that has neither.
 - The crates build with `pkgs.buildRustCrateForProfiles`: the overlay's
   toolchain, clippy-driver and the docs-free sources of local crates, but
   no `rustLocalCrateSettings`, `rustEmbedBitcode` or `-C
