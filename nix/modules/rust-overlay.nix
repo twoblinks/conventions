@@ -6,7 +6,8 @@
 # - pkgs.rustToolchain: rustc and cargo (flake-modules/rust-toolchain.nix),
 #   with the standard library of `pkgs.rustTargets` besides the host's
 #   (default none; an overlay of your own, applied after this one, sets
-#   e.g. `[ "wasm32-unknown-unknown" ]`).
+#   e.g. `[ "wasm32-unknown-unknown" ]`). In the build-platform set of a
+#   cross or static set (its `buildPackages`), the native set's.
 # - pkgs.rustLintToolchain: the same with clippy and rustfmt, for the lint
 #   and the clippy derivations.
 # - pkgs.buildRustCrate, which crate2nix's Cargo.nix uses: crate2nix's
@@ -221,21 +222,34 @@ let
       in
       base // fix (attrs // base)
     ) crateFixes;
+  # In a package set that runs on the build platform but targets another
+  # (`pkgsStatic.buildPackages`, `pkgsCross.<x>.buildPackages`), the native
+  # set's toolchain: it builds proc macros and build scripts, which run
+  # where they are built. Built in that set itself, fenix's rustc would
+  # take its suffixSalt from the set's target platform and be a toolchain
+  # of its own, so those crates would not be the native build's.
   toolchain =
-    final: components:
-    final.callPackage ../flake-modules/rust-toolchain.nix {
-      inherit (inputs) fenix;
-      targets = final.rustTargets;
-    } components;
+    final: name: components:
+    let
+      inherit (final.stdenv) buildPlatform hostPlatform targetPlatform;
+      inherit (final.lib.systems) equals;
+    in
+    if equals buildPlatform hostPlatform && !equals hostPlatform targetPlatform then
+      final.pkgsBuildBuild.${name}
+    else
+      final.callPackage ../flake-modules/rust-toolchain.nix {
+        inherit (inputs) fenix;
+        targets = final.rustTargets;
+      } components;
 in
 {
   config.flake.overlays.rust = final: prev: {
     rustTargets = [ ];
-    rustToolchain = toolchain final [
+    rustToolchain = toolchain final "rustToolchain" [
       "cargo"
       "rustc"
     ];
-    rustLintToolchain = toolchain final [
+    rustLintToolchain = toolchain final "rustLintToolchain" [
       "cargo"
       "clippy"
       "rustc"
@@ -762,7 +776,8 @@ in
 
       # The overlay's rustc is the dev shell's, buildRustCrate builds with it
       # and applies the local settings to local crates only; the crate
-      # overrides take its cargo, not nixpkgs'.
+      # overrides take its cargo, not nixpkgs'; a cross set builds its
+      # build-platform crates with the native toolchain.
       checks.rust-overlay =
         assert lib.assertMsg (lib.elem rustPkgs.rustToolchain hello.nativeBuildInputs)
           "overlays.rust: buildRustCrate does not use pkgs.rustToolchain";
@@ -778,6 +793,13 @@ in
           (builtins.unsafeDiscardStringContext "${lib.getBin rustPkgs.buildPackages.rustToolchain}/bin/cargo")
           (rustPkgs.defaultCrateOverrides.proc-macro-crate { version = "3.5.0"; }).postPatch or ""
         ) "overlays.rust: defaultCrateOverrides.proc-macro-crate does not use pkgs.rustToolchain's cargo";
+        assert lib.assertMsg (
+          let
+            cross = rustPkgs.pkgsCross.${if isLinux then "musl64" else "aarch64-multiplatform"}.buildPackages;
+          in
+          cross.rustToolchain.outPath == rustPkgs.rustToolchain.outPath
+          && cross.rustLintToolchain.outPath == rustPkgs.rustLintToolchain.outPath
+        ) "overlays.rust: a cross set's build-platform toolchain is not the native one";
         rustPkgs.runCommand "rust-overlay" { } ''
           want=$(${config.conventions.rust.toolchain}/bin/rustc --version)
           have=$(${rustPkgs.rustToolchain}/bin/rustc --version)
