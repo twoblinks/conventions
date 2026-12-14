@@ -37,15 +37,13 @@ overlay of your own applied after it sets `rustTargets` (that changes
 `rustToolchain`, so every crate built with it rebuilds). A crate2nix
 workspace builds for such a target with a cross package set whose
 platform names the rustc target (`crossSystem.rust.rustcTarget`).
-buildRustCrate gives build scripts fewer `CARGO_CFG_*` variables than
-cargo (no atomics, no target features; export them in `preConfigure`
-from `rustc --print cfg --target <target>`), and tells them the target is
-`unix` (`CARGO_CFG_TARGET_FAMILY`, `CARGO_CFG_UNIX`) after
-`preConfigure`, where it cannot be corrected. The missing atomics matter
-for the host's builds too: Cargo.nix picks dependencies under
-`cfg(target_has_atomic = ...)` like cargo, so a build script that reads
-`CARGO_CFG_TARGET_HAS_ATOMIC` (wgpu's) must get it, or it takes code for
-a dependency that Cargo.nix left out.
+The overlay's buildRustCrate gives build scripts the target's atomics and
+features (`CARGO_CFG_TARGET_HAS_ATOMIC`, `CARGO_CFG_TARGET_FEATURE`) from
+`rustc --print cfg`, as cargo does (crate2nix's
+`defaultTargetCfgFromRustc`); they replace values a crate override
+exports in `preConfigure`. It tells build scripts the target is `unix`
+(`CARGO_CFG_TARGET_FAMILY`, `CARGO_CFG_UNIX`) after `preConfigure`, where
+it cannot be corrected.
 
 ## Linker
 
@@ -324,11 +322,12 @@ serves them). The probes that build scripts compile (autocfg's
 are not timed. rustc's output and exit code stay (128 + the signal when a
 signal ends it). buildRustCrate maps the timed toolchain's path to
 `/rustc`; the program maps the real one the same way. For a toolchain
-without rust-src the outputs are the same bytes (check `rust-timed`). The
-remap of the real toolchain matters only with rust-src: no check covers
-it, but a binary built with `flakeModules.rust`'s toolchain (which has
-rust-src) was compared by hand, timed and untimed (sysv-shm-gc: the same
-bytes). Every crate's derivation changes, so turning it on rebuilds the
+without rust-src, the timed rustc writes the same bytes as the real one
+for the same arguments (check `rust-timed`). The remap of the real
+toolchain matters only with rust-src, and no check covers it. A crate
+built timed is not the same bytes as one built untimed: buildRustCrate
+hashes the toolchain's store path into `-C metadata`, so the symbols
+differ. Every crate's derivation changes, so turning it on rebuilds the
 workspace once. clippy-driver is not timed:
 the linted crate's lib and binaries are missing, its dependencies and
 test harnesses are there. A CI step that reads the build logs can turn
