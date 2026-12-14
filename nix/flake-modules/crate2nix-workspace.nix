@@ -331,8 +331,8 @@ let
   # below as a module instead of as arguments, which would beat every
   # module, the workspace's included.
   takesConfig = cargoNixArgs ? crate2nixConfig;
-  # One generated with a base config takes crate2nix's config library
-  # (`crate2nixLibDefault = false` in crate2nix.json: no default).
+  # One generated without crate2nix's library takes it
+  # (`"crate2nixLibDefault": false` in crate2nix-generate.json: no default).
   takesLib = cargoNixArgs ? crate2nixLib;
   configModules = lib.toList crate2nixConfig;
   unification =

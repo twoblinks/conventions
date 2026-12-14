@@ -238,15 +238,16 @@ member it depends on, compiles again with the test flags.
 A `Cargo.nix` of a current crate2nix takes `crate2nixConfig`, crate2nix's
 module for the settings of its crates (`crates.<name>.buildInputs`,
 `localCrates.env`, ...; crate2nix's docs, "crate2nixConfig"). Generate it
-with a `crate2nix.json` next to `Cargo.toml`, with the crate2nix of the
-conventions flake's `crate2nix` input (its dev shell's `crate2nix`):
+with a `crate2nix-generate.json` next to `Cargo.toml`, with the crate2nix of
+the conventions flake's `crate2nix` input (its dev shell's `crate2nix`):
 
 ```json
-{ "baseConfig": "0.16-workspace", "crate2nixLibDefault": false }
+{ "embedLib": false, "crate2nixLibDefault": false }
 ```
 
-The file then leaves out crate2nix's config library, which
-crate2nixWorkspace passes (`pkgs.crate2nixConfigLib`, from that input;
+The file then leaves out crate2nix's Nix library, which
+crate2nixWorkspace passes (`pkgs.cargoNixLib` and `pkgs.crate2nixConfigLib`,
+from that input;
 another crate2nix version can generate a `Cargo.nix` that the library
 refuses, naming what to regenerate). For such a `Cargo.nix`,
 crate2nixWorkspace gives `featureUnification`, the profile settings and
@@ -258,7 +259,8 @@ no module can change. A setting the module has is better there than in
 `crateOverrides`; nixpkgs' overrides of `-sys` crates apply after the
 module and replace its lists, so additions to them stay in
 `crateOverrides`. `crate2nixConfig` reaches crate2nixWorkspace only, not
-`crate2nixMembers`. The base config of `crate2nix.json` applies where
+`crate2nixMembers`. The base config, which a `crate2nix-config.nix` next to
+`Cargo.toml` chooses (`baseConfig = lib.mkDefault "0.16-workspace";`), applies where
 crate2nixWorkspace sets nothing: with "0.16-workspace", the workspace's
 own crates compile with the lints of their Cargo.toml
 (`localCrates.lints = "cargo"`), capped at "warn"
