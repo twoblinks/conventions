@@ -466,15 +466,6 @@ let
       let
         overridden = (base.${name} or (_: { })) attrs;
         crate = attrs // overridden;
-        # Tests read fixtures through `env!("CARGO_MANIFEST_DIR")`, which
-        # buildRustCrate sets to the build directory of the compile: a path
-        # that the derivation running the tests does not have (without
-        # Nix's sandbox, the CI runners, not even the same one). The
-        # crate's source in the store is the same path in both, with and
-        # without the sandbox. After build.rs, which keeps cargo's view.
-        manifestDir = "${crate.src}${
-          lib.optionalString (crate ? workspace_member) "/${crate.workspace_member}"
-        }";
       in
       overridden
       // {
@@ -482,10 +473,6 @@ let
           (crate.extraRustcOpts or [ ])
           ++ testFlags
           ++ lib.optional (!(crate.useClippy or false)) testOptLevel;
-        postConfigure = (crate.postConfigure or "") + ''
-
-          export CARGO_MANIFEST_DIR=${manifestDir}
-        '';
       }
     );
   testBuildRustCrate =
