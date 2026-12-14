@@ -1514,8 +1514,10 @@ fn wt_makes_workspaces_in_claude_worktrees() {
     assert!(!main.join(".worktrees").exists());
     assert_eq!(w.jj(&["diff", "--summary"]), "");
     // Claude Code's names for its subagents' worktrees there.
-    let err = workspaces::wt_dir(&w.tools, Some("agent-a1"), None).unwrap_err();
-    assert!(err.contains("`agent-`"), "{err}");
+    for name in ["agent-a1", "Agent-a1", "AGENT-a1"] {
+        let err = workspaces::wt_dir(&w.tools, Some(name), None).unwrap_err();
+        assert!(err.contains("`agent-`"), "{err}");
+    }
 }
 
 #[test]

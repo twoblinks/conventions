@@ -110,7 +110,8 @@ fn wt_root(tools: &Tools, name: Option<&str>, rev: Option<&str>) -> Result<PathB
         return Err(format!("not a workspace name: {name:?}"));
     }
     // Claude Code names its subagents' worktrees in `.claude/worktrees` so.
-    if name.starts_with("agent-") {
+    // Ignoring case, as the file system on macOS usually does.
+    if name.to_ascii_lowercase().starts_with("agent-") {
         return Err(format!(
             "not a workspace name: {name:?}; names that start with `agent-` are Claude Code's"
         ));
