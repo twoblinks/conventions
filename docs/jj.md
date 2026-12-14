@@ -14,7 +14,7 @@ Aliases for the daily round trip with a GitHub remote `origin`, from
 | `jj sync [base]` | Fetch and rebase the stack onto the latest `base@origin`. |
 | `jj pull [bookmark \| number]` | Fetch a branch or pull request, track it, and put local changes on top. |
 | `jj tidy [-n] [--offline]` | Fetch, abandon local changes that are already on trunk, offer to remove workspaces with nothing else; `-n` only lists them, `--offline` does not fetch. |
-| `jj wt [name] [-r rev]`, `jt` | Change to workspace `name`, made in `.worktrees/name` on the latest trunk (or `rev`) when there is none; without a name to the default workspace. |
+| `jj wt [name] [-r rev]`, `jt` | Change to workspace `name`, made in `.claude/worktrees/name` on the latest trunk (or `rev`) when there is none; without a name to the default workspace. |
 | `jj wr [name] [--keep-external-cargo-cache]` | Remove workspace `name`, by default the current one, and change to the default workspace. |
 
 The nearest pushable change is the closest ancestor of `@` that has a
@@ -128,10 +128,13 @@ A workspace that is stale already is updated first; jj then keeps its edits
 since the last snapshot in a divergent commit.
 
 Workspaces: `jj wt feat` changes to the workspace `feat`, wherever it is,
-e.g. one of Claude Code's in `.claude/worktrees/`. When there is none it
-makes it in `.worktrees/feat` of the default workspace: it fetches and
-starts it on `trunk()`, or on `-r rev` without fetching. Changing to an
-existing workspace does not fetch. `.worktrees/` ignores itself
+e.g. in `.worktrees/`, where `jj wt` made them before. When there is none
+it fetches and makes it on `trunk()`, or on `-r rev` without fetching, in
+the default workspace's `.claude/worktrees/feat`, where Claude Code enters
+it without asking (`EnterWorktree`, [claude-sandbox](claude-sandbox.md)).
+`.claude/worktrees/` is shared with Claude Code's own worktrees, so
+`jj wt` refuses names that start with `agent-`, Claude Code's. Changing to
+an existing workspace does not fetch. `.claude/worktrees/` ignores itself
 with a `.gitignore` of `*`, so repositories need no entry. `jj wt` alone
 goes back to the default workspace. `jt` is short for `jj wt`. From a
 subdirectory, it changes to the same one in the other workspace, or the
@@ -160,9 +163,10 @@ such a workspace too. The check misses sticky and append-only
 directories and immutable files (`chflags uchg`, `chattr +i`): should
 deleting fail on those, the workspace is forgotten anyway; `jj wr` and
 `jj tidy` still delete its external build directories (unless `jj wr
---keep-external-cargo-cache`) and say to delete the rest by hand. In such a leftover directory in `.worktrees/`, `jj wr`
-says that it is no workspace any more and lists what it cannot delete
-there.
+--keep-external-cargo-cache`) and say to delete the rest by hand. In
+such a leftover directory in `.claude/worktrees/` (or `.worktrees/`,
+where `jj wt` made them before), `jj wr` says that it is no workspace any
+more and lists what it cannot delete there.
 
 `jj wr` and `jj tidy` also delete cargo's build directories of the
 workspace that lie outside of it, e.g. with `build.build-dir =
@@ -196,8 +200,8 @@ and window names and the commands named `claude`, `codex`, `claude-*` or
 `codex-*`. When the current directory is gone, such as a workspace that
 `jj wr` removed in another shell, a new window starts from the root of the
 jj workspace that contains the closest existing directory above it (for a
-workspace in `.worktrees`, the repository's) and says so; outside a jj
-workspace it refuses.
+workspace in `.claude/worktrees` or `.worktrees`, the repository's) and
+says so; outside a jj workspace it refuses.
 
 Outside tmux in iTerm2, `asession` does the same with the tabs of the
 current iTerm2 window, through iTerm2's Python API (Settings > General >

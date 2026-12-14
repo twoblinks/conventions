@@ -12,13 +12,19 @@ use rustix::process::geteuid;
 use super::{quote, resolves};
 use crate::run::Tools;
 
-/// Where `jj wt` makes workspaces, in the default workspace's root. It
-/// ignores itself with a `.gitignore` of `*`, so repositories need no entry.
-pub(crate) const DIR: &str = ".worktrees";
+/// Where `jj wt` makes workspaces, in the default workspace's root: where
+/// Claude Code also puts its own worktrees, and enters one with
+/// `EnterWorktree` without asking. It ignores itself with a `.gitignore` of
+/// `*`, so repositories need no entry.
+pub(crate) const DIR: &str = ".claude/worktrees";
+/// Where `jj wt` made workspaces before, and other tools make theirs. Those
+/// keep working wherever jj knows them; `jj wr` also recognizes a leftover
+/// directory there.
+pub(crate) const OLD_DIR: &str = ".worktrees";
 
 /// `jj wt`: print the directory of workspace `name` that matches the
 /// current one (see `same_dir`); the workspace is made in
-/// `.worktrees/<name>` when there is none, on `rev` or else on the latest
+/// `.claude/worktrees/<name>` when there is none, on `rev` or else on the latest
 /// trunk (it fetches). Without a name, the default workspace's. The shell
 /// function changes to it. Allows the workspace's `.envrc` files that are
 /// allowed in the default workspace (see `direnv::allow_same`).
@@ -103,26 +109,41 @@ fn wt_root(tools: &Tools, name: Option<&str>, rev: Option<&str>) -> Result<PathB
     if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
         return Err(format!("not a workspace name: {name:?}"));
     }
-    let dir = main.join(DIR);
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    // Before the workspace: else the default workspace snapshots its files.
-    let ignore = dir.join(".gitignore");
-    if !ignore.exists() {
-        fs::write(&ignore, "*\n").map_err(|e| format!("{}: {e}", ignore.display()))?;
+    // Claude Code names its subagents' worktrees in `.claude/worktrees` so.
+    // Ignoring case, as the file system on macOS usually does.
+    if name.to_ascii_lowercase().starts_with("agent-") {
+        return Err(format!(
+            "not a workspace name: {name:?}; names that start with `agent-` are Claude Code's"
+        ));
     }
-    let path = dir.join(name);
-    if path.exists() {
-        return Err(format!("{} exists but is no workspace", path.display()));
+    for dir in [DIR, OLD_DIR] {
+        let path = main.join(dir).join(name);
+        if path.exists() {
+            return Err(format!("{} exists but is no workspace", path.display()));
+        }
     }
-    let path_arg = utf8(&path)?;
     let rev = if let Some(rev) = rev {
         rev
     } else {
         tools.jj_run(&["git", "fetch"])?;
         "trunk()"
     };
+    let path = ignoring_dir(&main.join(DIR))?.join(name);
+    let path_arg = utf8(&path)?;
     tools.jj_run(&["workspace", "add", "--name", name, "-r", rev, path_arg])?;
     Ok(path)
+}
+
+/// `dir`, made, with a `.gitignore` of `*`.
+fn ignoring_dir(dir: &Path) -> Result<PathBuf, String> {
+    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", dir.display());
+    fs::create_dir_all(dir).map_err(|e| fail(&e))?;
+    // Before the workspace: else the default workspace snapshots its files.
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        fs::write(&ignore, "*\n").map_err(|e| format!("{}: {e}", ignore.display()))?;
+    }
+    Ok(dir.to_path_buf())
 }
 
 /// `jj wr`: remove workspace `name`, by default the current one: forget it
@@ -278,15 +299,18 @@ fn subdir(tools: &Tools) -> PathBuf {
     }
 }
 
-/// The directory in `.worktrees` of the default workspace at `main` that
-/// the current directory is in, if it is no workspace any more: it has no
-/// `.git` (`jj workspace forget` deletes it), and no `.jj` or one of a
-/// workspace that jj has forgotten. For example after a removal that
-/// failed.
+/// The directory in `.claude/worktrees` or `.worktrees` of the
+/// default workspace at `main` that the current directory is in, if it is
+/// no workspace any more: it has no `.git` (`jj workspace forget` deletes
+/// it), and no `.jj` or one of a workspace that jj has forgotten. For
+/// example after a removal that failed.
 fn left_behind(tools: &Tools, main: &Path) -> Option<PathBuf> {
     let current = fs::canonicalize(&tools.dir).ok()?;
-    let dir = fs::canonicalize(main.join(DIR)).ok()?;
-    let name = current.strip_prefix(&dir).ok()?.iter().next()?;
+    let (dir, name) = [DIR, OLD_DIR].into_iter().find_map(|dir| {
+        let dir = fs::canonicalize(main.join(dir)).ok()?;
+        let name = current.strip_prefix(&dir).ok()?.iter().next()?.to_owned();
+        Some((dir, name))
+    })?;
     // Not a workspace name (see `wt_root`), such as `.claude`.
     if name.to_string_lossy().starts_with('.') {
         return None;

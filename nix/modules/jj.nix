@@ -179,17 +179,26 @@ in
             mkdir sub
             echo 'export FROM_SUB=1' > sub/.envrc
             jj commit --quiet -m "Add .envrc"
-            bash -euc '. ${../jj/shell.sh}; jt a -r @-; [ "$PWD" = "$1/.worktrees/a" ]; jj wt; [ "$PWD" = "$1" ]' - "$root"
+            bash -euc '. ${../jj/shell.sh}; jt a -r @-; [ "$PWD" = "$1/.claude/worktrees/a" ]; jj wt; [ "$PWD" = "$1" ]' - "$root"
             # jt allows the .envrc files there, those of subdirectories too.
-            [ "$(direnv exec .worktrees/a sh -c 'echo $FROM_ENVRC')" = 1 ]
-            [ "$(direnv exec .worktrees/a/sub sh -c 'echo $FROM_SUB')" = 1 ]
+            [ "$(direnv exec .claude/worktrees/a sh -c 'echo $FROM_ENVRC')" = 1 ]
+            [ "$(direnv exec .claude/worktrees/a/sub sh -c 'echo $FROM_SUB')" = 1 ]
             # From a subdirectory to the same one in the other workspace.
-            bash -euc '. ${../jj/shell.sh}; cd sub; jt a; [ "$PWD" = "$1/.worktrees/a/sub" ]; jj wt; [ "$PWD" = "$1/sub" ]' - "$root"
-            bash -euc '. ${../jj/shell.sh}; cd .worktrees/a/sub; jj wr; [ "$PWD" = "$1/sub" ]' - "$root"
-            [ ! -e .worktrees/a ]
+            bash -euc '. ${../jj/shell.sh}; cd sub; jt a; [ "$PWD" = "$1/.claude/worktrees/a/sub" ]; jj wt; [ "$PWD" = "$1/sub" ]' - "$root"
+            bash -euc '. ${../jj/shell.sh}; cd .claude/worktrees/a/sub; jj wr; [ "$PWD" = "$1/sub" ]' - "$root"
+            [ ! -e .claude/worktrees/a ]
+            # A workspace in `.worktrees`, where `jj wt` made them before: found
+            # and removed.
+            mkdir .worktrees
+            echo '*' > .worktrees/.gitignore
+            jj workspace add --quiet --name old -r @- .worktrees/old
+            bash -euc '. ${../jj/shell.sh}; cd sub; jt old; [ "$PWD" = "$1/.worktrees/old/sub" ]; jj wr; [ "$PWD" = "$1/sub" ]' - "$root"
+            [ ! -e .worktrees/old ]
+            jj workspace add --quiet --name old -r @- .worktrees/old
             # bash completion: workspace names after `jt` and `jj wr`, a
             # revision after `-r`, the rest from jj.
-            jj workspace add --quiet --name named .worktrees/named
+            mkdir -p .claude/worktrees
+            jj workspace add --quiet --name named .claude/worktrees/named
             bash -euc '. ${../jj/shell.sh}; . ${../jj/shell.bash}
               c() {
                 COMP_WORDS=("$@"); COMP_CWORD=$((''${#COMP_WORDS[@]} - 1)); COMP_TYPE=9; COMPREPLY=()
@@ -197,6 +206,7 @@ in
                 printf "%s\n" "''${COMPREPLY[@]}"
               }
               [ "$(c jt na)" = named ]
+              [ "$(c jt ol)" = old ]
               [ "$(c jj wr na)" = named ]
               [ "$(c jt x -r fe)" = feat ]
               [ "$(c jj workspa)" = workspace ]
@@ -209,17 +219,20 @@ in
               COMP_WORDS=(asession na); COMP_CWORD=1; _asession
               [ "$(printf "%s|" "''${COMPREPLY[@]}")" = "named|named-w|" ]
               COMP_WORDS=(asession ""); COMP_CWORD=1; _asession
-              [ "$(printf "%s|" "''${COMPREPLY[@]}")" = "default|named|named-w|" ]
+              [ "$(printf "%s|" "''${COMPREPLY[@]}")" = "default|named|named-w|old|" ]
               COMP_WORDS=(asession x claude-); COMP_CWORD=2; _asession
               [ "''${COMPREPLY[*]}" = claude-x ]'
             [ ! -e pwned ]
             jj workspace forget named
-            rm -rf .worktrees/named
+            rm -rf .claude/worktrees/named
+            bash -euc '. ${../jj/shell.sh}; jj wr old; [ "$PWD" = "$1" ]' - "$root"
+            [ ! -e .worktrees/old ]
             # The system's shell init: in bash the bash completion, in zsh
             # not (it has its own).
             bash -euc '. ${systemInit}; complete -p jt | grep -q _jj_conventions_bash'
             zsh -efc '. ${systemInit}; (( $+functions[_jj_conventions] )); (( ! $+functions[_jj_conventions_bash] ))'
-            zsh -fc '. ${../jj/shell.sh}; . ${../jj/shell.zsh}; jt b; [ "$PWD" = "$1/.worktrees/b" ]; jj wr; [ "$PWD" = "$1" ]' - "$root"
+            zsh -fc '. ${../jj/shell.sh}; . ${../jj/shell.zsh}; jt b; [ "$PWD" = "$1/.claude/worktrees/b" ]; jj wr; [ "$PWD" = "$1" ]' - "$root"
+            [ ! -e .claude/worktrees/b ]
             [ "$(jj workspace list -T 'name ++ "\n"')" = default ]
             jj abandon --quiet 'description("Add .envrc")'
             [ -z "$(jj diff --summary)" ]

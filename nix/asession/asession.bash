@@ -13,7 +13,9 @@ _asession() {
   COMPREPLY=()
   if ((COMP_CWORD == 1)); then
     while IFS= read -r line; do
-      [[ $line =~ $name && $line == "$cur"* ]] && COMPREPLY+=("$line")
+      if [[ $line =~ $name && $line == "$cur"* ]]; then
+        COMPREPLY+=("$line")
+      fi
     done < <(
       {
         command jj workspace list -T 'name ++ "\n"' 2>/dev/null

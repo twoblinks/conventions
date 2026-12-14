@@ -19,7 +19,8 @@ what is provably merged or unused, and report the rest.
    - `jj log -r 'divergent() & mutable()'`
    - `jj log -r 'heads(mutable() & mine()) ~ working_copies()'`: changes
      no workspace is on.
-   - `jj workspace list`, `ls .worktrees/`, `git worktree list`.
+   - `jj workspace list`, `ls .claude/worktrees/ .worktrees/` (where
+     `jjx wt` made them before), `git worktree list`.
 4. Remove workspaces, then fix bookmarks, then abandon commits: a git
    branch that a worktree has checked out cannot be deleted.
 5. Report what you left and why, with the command that would finish it.
@@ -97,9 +98,10 @@ what is provably merged or unused, and report the rest.
   the output to a file instead. Check that an operation landed with `jj op
   log`.
 - Remove a workspace with `jjx wr <name>`, one Bash call each in Claude
-  Code (skill `claude-sandbox`). A directory in `.worktrees/` that is not a
-  workspace (only `.claude/settings.json` files left from a failed `jjx wt`)
-  needs `rm -r` outside the sandbox: leave that to the user.
+  Code (skill `claude-sandbox`). A directory in `.claude/worktrees/` or
+  `.worktrees/` that is not a workspace (only `.claude/settings.json`
+  files left from a failed `jjx wt`) needs `rm -r` outside the sandbox:
+  leave that to the user.
 - Rewriting another workspace's working-copy commit leaves it stale; its
   next jj command updates it, or `jj workspace update-stale` there.
 - Everything abandoned stays in the operation log: `jj op restore` or `jj

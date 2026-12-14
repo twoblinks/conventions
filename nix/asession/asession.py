@@ -20,7 +20,8 @@ directory.
 
 When the current directory is gone, such as a workspace that `jj wr`
 removed, a new window or tab starts from the root of the jj workspace that
-contains the closest existing directory above it: for one in `.worktrees`,
+contains the closest existing directory above it: for one in
+`.claude/worktrees` or `.worktrees` (where `jj wt` made them before),
 the repository's.
 """
 
