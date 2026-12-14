@@ -176,7 +176,9 @@ without `lto` and, on Linux, looks for the section `.llvmbc` in a built
 rlib of each.
 
 Per crate, through the arguments of `Cargo.nix`
-(`import ./Cargo.nix { inherit pkgs; ... }`):
+(`import ./Cargo.nix { inherit pkgs; ... }`, which crate2nixWorkspace
+calls; it also passes `crate2nixLib`, without which a `Cargo.nix`
+generated with `"embedLib": false` refuses to evaluate):
 
 - `defaultCrateOverrides`: `{ <crate name> = attrs: { ... }; }` merged
   into that crate's attributes (`codegenUnits`, `extraRustcOpts`,

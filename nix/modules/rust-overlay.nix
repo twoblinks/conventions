@@ -32,8 +32,10 @@
 #   Cargo.nix: the members' packages, each member's tests and clippy, the
 #   lint, and the check that Cargo.nix is current
 #   (flake-modules/crate2nix-workspace.nix). flakeModules.rust builds with it.
-# - pkgs.crate2nixConfigLib: crate2nix's `crate2nixConfig` library, which
-#   crate2nixWorkspace passes to a Cargo.nix that takes it.
+# - pkgs.crate2nixConfigLib: crate2nix's `crate2nixConfig` library, and
+#   pkgs.cargoNixLib: crate2nix's whole Nix library (null for a crate2nix
+#   without it), which crate2nixWorkspace passes to a Cargo.nix that takes
+#   them.
 # - pkgs.crate2nixMembers src (or `{ root; applyCargoProfiles ? null; }`):
 #   its `members`, `{ <member> = package; }`.
 # - pkgs.rustToolchainPlatform: rustPlatform (buildRustPackage) with it, for

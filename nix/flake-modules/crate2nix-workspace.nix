@@ -80,7 +80,8 @@
 # A Cargo.nix that takes `crate2nixConfig` gets the settings above as a
 # module (`conventionsModule`) and the workspace's modules
 # (`crate2nixConfig`) with it, and, where it takes `crate2nixLib`,
-# pkgs.crate2nixConfigLib (skill `rust-build`, "crate2nixConfig").
+# pkgs.cargoNixLib and pkgs.crate2nixConfigLib (skill `rust-build`,
+# "crate2nixConfig").
 { pkgs, lib }:
 {
   # Directory with Cargo.toml, Cargo.lock and Cargo.nix: a path or a store
