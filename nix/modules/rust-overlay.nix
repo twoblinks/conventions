@@ -316,6 +316,14 @@ in
     # Cargo.nix generated with a base config and `"crate2nixLibDefault":
     # false` takes it as `crate2nixLib.crate2nixConfigLib`.
     crate2nixConfigLib = import "${inputs.crate2nix}/crate2nix/templates/nix/crate2nix/config.nix";
+    # crate2nix's Nix library at the `crate2nix` input: a Cargo.nix
+    # generated with `"embedLib": false` takes it as
+    # `crate2nixLib.cargoNixLib`. Null for a crate2nix without it.
+    cargoNixLib =
+      let
+        file = "${inputs.crate2nix}/crate2nix/templates/nix/crate2nix/lib.nix";
+      in
+      if builtins.pathExists file then import file else null;
     crate2nixWorkspace = import ../flake-modules/crate2nix-workspace.nix {
       pkgs = final;
       inherit lib;
