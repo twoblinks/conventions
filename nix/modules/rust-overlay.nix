@@ -995,11 +995,17 @@ in
           && helloClippy.capLints == "forbid"
           && lib.elem rustPkgs.rustLintToolchain helloClippy.nativeBuildInputs
           && !has "clippy-driver" (greetOf helloClippy)
-          # The tests' `CARGO_MANIFEST_DIR` is the source in the store (the
-          # fixture's test reads tests/fixtures/name.txt through it).
-          && helloClippy.postConfigure == "\nexport CARGO_MANIFEST_DIR=${fixture.members.hello.src}\n"
-          && !lib.hasInfix "CARGO_MANIFEST_DIR" (fixture.members.hello.postConfigure or "")
         ) "crate2nixWorkspace: the clippy derivation has the wrong flags";
+        assert lib.assertMsg (
+          # crate2nix compiles the tests with `CARGO_MANIFEST_DIR` in the
+          # store (the fixture's test reads tests/fixtures/name.txt through
+          # it), the package with cargo's view.
+          # (hasInfix matches a regex, which may not name a store path.)
+          lib.hasInfix
+            (builtins.unsafeDiscardStringContext "export CARGO_MANIFEST_DIR=${fixture.members.hello.src}")
+            (builtins.unsafeDiscardStringContext (helloTest.testCrate.postConfigure or ""))
+          && !lib.hasInfix "CARGO_MANIFEST_DIR" (fixture.members.hello.postConfigure or "")
+        ) "crate2nixWorkspace: the tests are not compiled with CARGO_MANIFEST_DIR in the store";
         assert lib.assertMsg (
           lastOptLevel helloTest.testCrate == "1"
           && has "-C debug-assertions=on" helloTest.testCrate

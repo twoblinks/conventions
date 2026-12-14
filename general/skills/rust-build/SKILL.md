@@ -219,8 +219,10 @@ Tests and clippy build the members with the packages' release settings
 plus `-C debug-assertions=on -C overflow-checks=on`, what `cargo test`'s
 dev profile checks; the tests at `-C opt-level=1` instead of the
 profile's (much faster to compile than 3), clippy at 0. Dependencies keep
-the packages' opt-level and share their builds. `CARGO_MANIFEST_DIR` is
-set to the crate's source in the store: a test that reads a fixture through
+the packages' opt-level and share their builds. crate2nix compiles the
+tests with `CARGO_MANIFEST_DIR` set to the tested crate's source in the store
+(crate2nixConfig's `test.manifestDirInStore`, on by default for local
+crates): a test that reads a fixture through
 `env!("CARGO_MANIFEST_DIR")` finds it in the derivation that runs the
 tests, also without Nix's sandbox (the CI runners), where the build
 directory of the compile is gone by then. `crateOverrides` apply to everything,
