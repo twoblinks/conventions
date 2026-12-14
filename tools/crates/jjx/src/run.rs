@@ -125,7 +125,7 @@ impl Tools {
 /// Where to run the tools: `current`, unless `jj util exec` named another
 /// workspace's `root` (`jj -R`) than the one `current` is in. Then `root`,
 /// since the commands below the alias would otherwise act on the workspace
-/// of `current`. A workspace may lie inside another (`.worktrees`), so the
+/// of `current`. A workspace may lie inside another (`.claude/worktrees`), so the
 /// one of `current` is its nearest directory with a `.jj`.
 fn workspace_dir(current: &Path, root: Option<&Path>) -> PathBuf {
     let Some(root) = root else {
@@ -167,8 +167,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("ws");
         let sub = root.join("sub");
-        // A workspace inside the other one, as in `.worktrees`.
-        let nested = root.join(".worktrees/feat");
+        // A workspace inside the other one, as in `.claude/worktrees`.
+        let nested = root.join(".claude/worktrees/feat");
         let other = temp.path().join("other");
         for dir in [&root, &nested] {
             std::fs::create_dir_all(dir.join(".jj")).unwrap();

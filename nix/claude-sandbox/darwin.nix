@@ -26,7 +26,9 @@ let
   # Files below a project directory whose content a program run later
   # outside the sandbox would obey: git and jj config and hooks, Claude
   # Code's settings and hooks. Claude Code protects them in the session's
-  # own project; the other project directories need the same.
+  # own project; the other project directories need the same. The `**/`
+  # patterns cover jj workspaces too, also those in `.claude/worktrees/`,
+  # which stays writable.
   protectedFiles = [
     ".git/config"
     ".git/config.worktree"
@@ -96,7 +98,8 @@ let
     # the jj module also the jj workspace commands that fail in the
     # sandbox, with the form that runs outside it (`jjx wt`, `jjx wr`).
     # With the jj module, `EnterWorktree` into a jj workspace of the
-    # session's repository under `.worktrees/` (as `jjx wt` makes them)
+    # session's repository under `.claude/worktrees/` (as `jjx wt` makes
+    # them; Claude Code does not ask there anyway) or the old `.worktrees/`
     # runs without a prompt when its working copy's parents are on trunk
     # and at most 7 days old; the hook asks the module's jj (`--jj`), not
     # one from PATH, and without it makes no such decision.
@@ -267,8 +270,8 @@ in
         # A workspace holds committed files that denyWrite protects in the
         # project directories, such as .claude/settings.json: making one
         # checks them out, removing one deletes them. jjx only makes it in
-        # .worktrees/NAME and only deletes a workspace's root, unlike `jj
-        # workspace add`, which takes any path and option. Not the alias
+        # .claude/worktrees/NAME and only deletes a workspace's root, unlike
+        # `jj workspace add`, which takes any path and option. Not the alias
         # `jj wt`: its shell function also runs `direnv allow` on the
         # workspace's .envrc files.
         ++ (

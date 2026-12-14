@@ -62,7 +62,7 @@ From the host's dev shell, anywhere in the checkout:
 | `devc stop`, `devc rm` | stop, remove the container |
 
 The container is the main checkout's, also from a git worktree or jj
-workspace in it (such as `.worktrees/<name>`): their links to the
+workspace in it (such as `.claude/worktrees/<name>`): their links to the
 repository are relative, and resolve in the container only when it mounts
 the main checkout. All of them share the container, whose image and
 devcontainer.json are the main checkout's. `devc` and `devc exec` start in

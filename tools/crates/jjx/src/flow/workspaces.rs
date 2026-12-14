@@ -12,13 +12,18 @@ use rustix::process::geteuid;
 use super::{quote, resolves};
 use crate::run::Tools;
 
-/// Where `jj wt` makes workspaces, in the default workspace's root. It
-/// ignores itself with a `.gitignore` of `*`, so repositories need no entry.
-pub(crate) const DIR: &str = ".worktrees";
+/// Where `jj wt` makes workspaces, in the default workspace's root: where
+/// Claude Code also puts its worktrees, and enters one with `EnterWorktree`
+/// without asking. It ignores itself with a `.gitignore` of `*`, so
+/// repositories need no entry.
+pub(crate) const DIR: &str = ".claude/worktrees";
+/// Where `jj wt` made workspaces before. Those keep working wherever jj
+/// knows them; `jj wr` also recognizes a leftover directory there.
+pub(crate) const OLD_DIR: &str = ".worktrees";
 
 /// `jj wt`: print the directory of workspace `name` that matches the
 /// current one (see `same_dir`); the workspace is made in
-/// `.worktrees/<name>` when there is none, on `rev` or else on the latest
+/// `.claude/worktrees/<name>` when there is none, on `rev` or else on the latest
 /// trunk (it fetches). Without a name, the default workspace's. The shell
 /// function changes to it. Allows the workspace's `.envrc` files that are
 /// allowed in the default workspace (see `direnv::allow_same`).
@@ -278,15 +283,18 @@ fn subdir(tools: &Tools) -> PathBuf {
     }
 }
 
-/// The directory in `.worktrees` of the default workspace at `main` that
-/// the current directory is in, if it is no workspace any more: it has no
-/// `.git` (`jj workspace forget` deletes it), and no `.jj` or one of a
-/// workspace that jj has forgotten. For example after a removal that
-/// failed.
+/// The directory in `.claude/worktrees` (or the old `.worktrees`) of the
+/// default workspace at `main` that the current directory is in, if it is
+/// no workspace any more: it has no `.git` (`jj workspace forget` deletes
+/// it), and no `.jj` or one of a workspace that jj has forgotten. For
+/// example after a removal that failed.
 fn left_behind(tools: &Tools, main: &Path) -> Option<PathBuf> {
     let current = fs::canonicalize(&tools.dir).ok()?;
-    let dir = fs::canonicalize(main.join(DIR)).ok()?;
-    let name = current.strip_prefix(&dir).ok()?.iter().next()?;
+    let (dir, name) = [DIR, OLD_DIR].into_iter().find_map(|dir| {
+        let dir = fs::canonicalize(main.join(dir)).ok()?;
+        let name = current.strip_prefix(&dir).ok()?.iter().next()?.to_owned();
+        Some((dir, name))
+    })?;
     // Not a workspace name (see `wt_root`), such as `.claude`.
     if name.to_string_lossy().starts_with('.') {
         return None;

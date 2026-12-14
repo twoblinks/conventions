@@ -101,30 +101,40 @@ _: {
             printf '[user]\nname = "t"\nemail = "t@example.com"\n' > "$JJ_CONFIG"
             jj git init "$TMPDIR/repo" 2> /dev/null
             repo=$(cd "$TMPDIR/repo" && pwd -P)
-            mkdir "$repo/.worktrees"
-            jj -R "$repo" workspace add "$repo/.worktrees/gone" 2> /dev/null
-            mkdir "$repo/.worktrees/gone/sub"
-            cd "$repo/.worktrees/gone/sub"
+            mkdir -p "$repo/.claude/worktrees"
+            jj -R "$repo" workspace add "$repo/.claude/worktrees/gone" 2> /dev/null
+            mkdir "$repo/.claude/worktrees/gone/sub"
+            cd "$repo/.claude/worktrees/gone/sub"
             jj workspace forget 2> /dev/null
-            rm -r "$repo/.worktrees/gone"
+            rm -r "$repo/.claude/worktrees/gone"
             asession other 2> "$TMPDIR/err"
             [ "$(active)" = other ]
             [ "$(tmux display -p -t "$(pane other)" '#{pane_current_path}')" = "$repo" ]
             typed other 'jt other && claude'
-            [ "$(cat "$TMPDIR/err")" = "asession: $repo/.worktrees/gone/sub is gone: starting from $repo" ]
+            [ "$(cat "$TMPDIR/err")" = "asession: $repo/.claude/worktrees/gone/sub is gone: starting from $repo" ]
+            # The same from the old location, `.worktrees`.
+            cd "$repo"
+            mkdir .worktrees
+            jj -R "$repo" workspace add "$repo/.worktrees/gone" 2> /dev/null
+            cd "$repo/.worktrees/gone"
+            jj workspace forget 2> /dev/null
+            rm -r "$repo/.worktrees/gone"
+            asession old 2> "$TMPDIR/err"
+            [ "$(tmux display -p -t "$(pane old)" '#{pane_current_path}')" = "$repo" ]
+            [ "$(cat "$TMPDIR/err")" = "asession: $repo/.worktrees/gone is gone: starting from $repo" ]
             # Outside a jj repository: refused, no window.
             mkdir -p "$TMPDIR/plain/gone"
             cd "$TMPDIR/plain/gone"
             rmdir "$TMPDIR/plain/gone"
             if asession plain 2> "$TMPDIR/err"; then exit 1; fi
             grep -q 'is gone, and jj in' "$TMPDIR/err"
-            [ "$(count)" -eq 6 ]
+            [ "$(count)" -eq 7 ]
             # An existing window needs no directory: selected, nothing said.
             asession feat 2> "$TMPDIR/err"
             cd "$TMPDIR"
             [ "$(active)" = feat ]
             [ ! -s "$TMPDIR/err" ]
-            [ "$(count)" -eq 6 ]
+            [ "$(count)" -eq 7 ]
             tmux kill-server
             touch "$out"
           '';

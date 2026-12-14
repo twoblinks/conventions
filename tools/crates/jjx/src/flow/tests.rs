@@ -980,9 +980,9 @@ fn wt_makes_and_finds_workspaces() {
     };
     assert_eq!(wt(&w.tools, None, None), main);
     let a = wt(&w.tools, Some("a"), Some("main"));
-    assert_eq!(a, main.join(".worktrees/a"));
+    assert_eq!(a, main.join(".claude/worktrees/a"));
     assert_eq!(
-        fs::read_to_string(main.join(".worktrees/.gitignore")).unwrap(),
+        fs::read_to_string(main.join(".claude/worktrees/.gitignore")).unwrap(),
         "*\n"
     );
     // The default workspace does not see it.
@@ -996,7 +996,7 @@ fn wt_makes_and_finds_workspaces() {
         dir: a.clone(),
         ..w.tools
     };
-    assert_eq!(wt(&in_a, Some("b"), None), main.join(".worktrees/b"));
+    assert_eq!(wt(&in_a, Some("b"), None), main.join(".claude/worktrees/b"));
     assert_eq!(wt(&in_a, None, None), main);
     assert_eq!(wt(&in_a, Some("default"), None), main);
 }
@@ -1207,7 +1207,7 @@ fn wr_removes_cargo_build_dirs() {
     assert!(!b.tools.dir.exists());
     assert!(shared.exists());
 
-    // One for the workspaces in .worktrees, another for the default one: it
+    // One for the workspaces in .claude/worktrees, another for the default one: it
     // stays until the last of them goes.
     let siblings = PathBuf::from("{workspace-root}/../../siblings");
     let first = with_build_dir(w.workspace("s", Some("@-")), siblings.clone());
@@ -1426,7 +1426,7 @@ fn wr_names_what_a_failed_removal_left_behind() {
     locked.mode(0o555);
     let err = workspaces::wr_dir(&a.tools, None, false).unwrap_err();
     assert!(
-        err.contains(".worktrees/a is no workspace any more"),
+        err.contains(".claude/worktrees/a is no workspace any more"),
         "{err}"
     );
     // As root, it may delete anything.
@@ -1436,18 +1436,63 @@ fn wr_names_what_a_failed_removal_left_behind() {
     fs::remove_dir_all(a.tools.dir.join(".jj")).unwrap();
     let err = workspaces::wr_dir(&a.tools, None, false).unwrap_err();
     assert!(
-        err.contains(".worktrees/a is no workspace any more"),
+        err.contains(".claude/worktrees/a is no workspace any more"),
         "{err}"
     );
+}
+
+#[test]
+fn wr_works_in_the_old_location() {
+    let f = Fixture::new();
+    let w = f.clone("w");
+    // Where `jj wt` made workspaces before.
+    let old = w.tools.dir.join(".worktrees");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join(".gitignore"), "*\n").unwrap();
+    let at = |dir: PathBuf| Repo {
+        tools: Tools {
+            dir,
+            env: w.tools.env.clone(),
+            gh: w.tools.gh.clone(),
+        },
+    };
+    for name in ["a", "b"] {
+        let path = old.join(name);
+        w.jj(&[
+            "workspace",
+            "add",
+            "--name",
+            name,
+            "-r",
+            "main",
+            path.to_str().unwrap(),
+        ]);
+    }
+    let a = at(old.join("a"));
+    assert_eq!(
+        fs::canonicalize(workspaces::wt_dir(&w.tools, Some("a"), None).unwrap()).unwrap(),
+        fs::canonicalize(&a.tools.dir).unwrap()
+    );
+    workspaces::wr_dir(&a.tools, None, false).unwrap();
+    assert!(!a.tools.dir.exists());
+    // A leftover there is named as one in `.claude/worktrees` is.
+    w.jj(&["workspace", "forget", "b"]);
+    let b = at(old.join("b"));
+    let err = workspaces::wr_dir(&b.tools, None, false).unwrap_err();
+    assert!(
+        err.contains(".worktrees/b is no workspace any more"),
+        "{err}"
+    );
+    assert!(!err.contains(".claude"), "{err}");
 }
 
 #[test]
 fn wr_does_not_call_a_moved_workspace_without_git_left_behind() {
     let f = Fixture::new();
     let w = f.clone("w");
-    // Makes `.worktrees`, which ignores itself.
+    // Makes `.claude/worktrees`, which ignores itself.
     w.workspace("a", Some("main"));
-    let worktrees = w.tools.dir.join(".worktrees");
+    let worktrees = w.tools.dir.join(".claude/worktrees");
     let b = worktrees.join("b");
     w.jj(&[
         "workspace",
@@ -1568,7 +1613,7 @@ fn wt_and_wr_keep_the_subdirectory() {
     w.write("sub/deep/f", "f");
     w.jj(&["commit", "-m", "Add sub"]);
     let main = fs::canonicalize(&w.tools.dir).unwrap();
-    let a = main.join(".worktrees/a");
+    let a = main.join(".claude/worktrees/a");
     let at = |dir: PathBuf| Tools {
         dir,
         env: w.tools.env.clone(),

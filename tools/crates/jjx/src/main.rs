@@ -66,7 +66,7 @@ enum Command {
         #[arg(long)]
         offline: bool,
     },
-    /// Print the root of workspace NAME, made in .worktrees/NAME of the
+    /// Print the root of workspace NAME, made in .claude/worktrees/NAME of the
     /// default workspace when there is none (default: the default
     /// workspace's). The `jj` shell function changes to it.
     Wt {

@@ -144,6 +144,9 @@
               | index("~/src/**/.git/hooks/**") and index("~/src/.jj/repo/config.toml")
                 and index("~/src/**/.claude/settings.local.json")
                 and index("~/src/**/.claude/settings.json")' "$s"
+            # Workspaces in .claude/worktrees stay writable, their own
+            # .claude/settings.json not (the `**/` patterns above).
+            jq -e '[.sandbox.filesystem.denyWrite[] | select(contains("worktrees") and (contains(".git/worktrees/") | not))] == []' "$s"
             jq -e '.sandbox.network.allowUnixSockets == ["/nix/var/nix/daemon-socket/socket"]' "$s"
             jq -e '.sandbox.excludedCommands | (index("gh") | not) and (index("gh *") | not) and index("gh auth *") and index("jj push") and (index("jj wt") | not) and (index("ssh *") | not)' "$s"
             # Without the jj module: no jjx, only jj's own command.
@@ -183,7 +186,8 @@
             [ "$(status '{"tool_name": "Write", "tool_input": {"file_path": "/tmp/pr.md"}}')" = 2 ]
             [ "$(status '{"tool_name": "Write", "tool_input": {"file_path": "/w/.scratch/pr.md"}}')" = 0 ]
             # EnterWorktree into a jj workspace as `jjx wt` makes it: allowed
-            # on main's head, not on an old commit of main or one off main.
+            # on main's head, not on an old commit of main or one off main;
+            # also in `.worktrees`, where `jjx wt` made them before.
             export HOME=$(mktemp -d) JJ_CONFIG=$(mktemp)
             printf '%s\n' 'user.name = "t"' 'user.email = "t@example.org"' \
               'revset-aliases."trunk()" = "main"' > "$JJ_CONFIG"
@@ -196,29 +200,33 @@
               $jj new -m recent
               $jj bookmark create main -r @
               $jj new -m side 'description(substring:old)'
-              mkdir .worktrees
+              mkdir -p .claude/worktrees .worktrees
               for w in topic:main stale:'description(substring:old)' side:'description(substring:side)'; do
-                $jj workspace add --name "''${w%%:*}" -r "''${w#*:}" ".worktrees/''${w%%:*}"
-                echo "gitdir: x" > ".worktrees/''${w%%:*}/.git"
+                $jj workspace add --name "''${w%%:*}" -r "''${w#*:}" ".claude/worktrees/''${w%%:*}"
+                echo "gitdir: x" > ".claude/worktrees/''${w%%:*}/.git"
               done
+              $jj workspace add --name before -r main .worktrees/before
+              echo "gitdir: x" > .worktrees/before/.git
             )
+            wts=$r/.claude/worktrees
             enter() {
               jq -nc --arg p "$1" --arg cwd "''${2:-$r}" '{tool_name: "EnterWorktree", tool_input: {path: $p}, cwd: $cwd}' | ''${3:-$hook}
             }
-            enter "$r/.worktrees/topic" | jq -e '.hookSpecificOutput.permissionDecision == "allow"'
+            enter "$wts/topic" | jq -e '.hookSpecificOutput.permissionDecision == "allow"'
+            enter "$r/.worktrees/before" | jq -e '.hookSpecificOutput.permissionDecision == "allow"'
             # For age and for trunk, as jj answers the hook.
             answer() {
-              $jj --ignore-working-copy -R "$r/.worktrees/$1" log --no-graph -r @- \
+              $jj --ignore-working-copy -R "$wts/$1" log --no-graph -r @- \
                 -T 'self.contained_in("::trunk()") ++ " " ++ committer.timestamp().format("%s")'
             }
             [ "$(answer stale)" = "true 1577836800" ]
             [ "$(answer side | cut -d' ' -f1)" = false ]
-            [ -z "$(enter "$r/.worktrees/stale")" ]
-            [ -z "$(enter "$r/.worktrees/side")" ]
+            [ -z "$(enter "$wts/stale")" ]
+            [ -z "$(enter "$wts/side")" ]
             [ -z "$(enter "$r")" ]
             # Not from outside the repository, nor without the jj module.
-            [ -z "$(enter "$r/.worktrees/topic" /)" ]
-            [ -z "$(enter "$r/.worktrees/topic" "$r" "$(jq -er '.hooks.PreToolUse[0].hooks[0].command' "$s")")" ]
+            [ -z "$(enter "$wts/topic" /)" ]
+            [ -z "$(enter "$wts/topic" "$r" "$(jq -er '.hooks.PreToolUse[0].hooks[0].command' "$s")")" ]
 
             ops=$(sed -n 's/.*--settings \([^ ]*\) .*/\1/p' ${claudeOps}/bin/claude-ops)
             grep -q '^exec claude-default --settings ' ${claudeOps}/bin/claude-ops

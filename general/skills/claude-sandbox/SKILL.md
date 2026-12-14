@@ -77,8 +77,10 @@ change fails with `Failed to reset Git HEAD state` or `Could not acquire
 lock for index file`. Do not work around that with
 `dangerouslyDisableSandbox`. The conventions' hook (`agent-hook`) allows
 that call without asking when the path is a jj workspace of the session's
-repository in its `.worktrees/` whose working copy's parent is a trunk
-revision at most 7 days old (`jjx wt` without `-r`, after a fetch). Leave with `ExitWorktree` (action `keep`)
+repository in its `.worktrees/` (where `jjx wt` made them before) whose
+working copy's parent is a trunk revision at most 7 days old (`jjx wt`
+without `-r`, after a fetch); Claude Code itself does not ask for one in
+`.claude/worktrees/`, where `jjx wt` makes them now. Leave with `ExitWorktree` (action `keep`)
 before `jjx wr`. Inside an entered worktree, Claude Code refuses compound
 commands it cannot check stay inside it: run plain commands from its root
 (a `cd` within it as a call of its own is fine), and use Edit and Write for

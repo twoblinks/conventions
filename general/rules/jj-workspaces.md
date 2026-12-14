@@ -8,12 +8,13 @@ In a colocated jj workspace, commit, rebase and push with jj; git is fine
 for inspection. For pushes and bookmark deletion in a shared repository,
 read [the workflow](../../docs/jj.md#workflow).
 
-- Create it under `.worktrees/` (ignored, rule `text-files`):
+- Create it under `.claude/worktrees/` (ignored, rule `text-files`):
   `jjx wt <topic> -r <base>`, as a Bash call of its own (Claude Code's
   sandbox runs only that form outside it, skill `claude-sandbox`). It
   prints the directory and runs `direnv allow` on each `.envrc` whose
   content direnv already allows in the default workspace. Without jjx:
-  `jj workspace add --name <topic> -r <base> .worktrees/<topic>`. jj
+  `jj workspace add --name <topic> -r <base> .claude/worktrees/<topic>`.
+  Workspaces in `.worktrees/`, the old location, keep working. jj
   0.46 or later (the dev shell's) makes it colocated, with a `.git` file;
   tools need that. Then run every command there, including `direnv allow`
   for the other `.envrc` files. Claude Code on a Mac enters it with
