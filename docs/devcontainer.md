@@ -99,9 +99,8 @@ runs `initializeCommand` in a container of its own, without Nix: the
 builder takes the workspace from that container's volumes. On a Mac,
 Docker's Linux VM builds the image, without a Linux builder for Nix. On a
 Linux host, the builder gives the volume's files the host user's IDs, as
-`devc` does. The builder takes the coding agents' builds from
-llm-agents.nix's cache. The host's logins of the agents stay there:
-log in once in the container.
+`devc` does. The host's logins of the agents stay on the host: log in once in
+the container.
 
 The builder keeps every image it built: remove its volume (`docker volume
 rm <name>-devc-builder-<version>`) to free the space; the next build
@@ -115,7 +114,8 @@ a POSIX shell (WSL is).
 
 `claude` (Claude Code) and `codex` are on PATH (`agents`, from
 [llm-agents.nix](https://github.com/numtide/llm-agents.nix), which follows
-their releases daily; `[ ]`: none). Their state is in the /nix volume, which keeps it when the
+their releases daily, built against the conventions' nixpkgs, so the first
+build compiles them; `[ ]`: none). Their state is in the /nix volume, which keeps it when the
 container is recreated: `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are
 `/nix/var/devcontainer/agents/{claude,codex}`, the user's alone. The host's
 settings, hooks and history stay on the host.

@@ -31,9 +31,10 @@ Rust package of nixpkgs would be rebuilt instead of taken from the cache.
 Other compile targets (wasm): `conventions.rust.targets = [
 "wasm32-unknown-unknown" ]` adds their standard library to the dev
 shell's toolchain (`conventions.rust.targetToolchain`, also for builds
-for those targets); the host's builds keep `conventions.rust.toolchain`,
-so that adding a target rebuilds no crate. With the overlay alone, an
-overlay of your own applied after it sets `rustTargets` (that changes
+for those targets); the host's crates keep the overlay's
+`pkgs.rustToolchain`, so that adding a target rebuilds no crate. With
+the overlay alone, an overlay of your own applied after it sets
+`rustTargets` (that changes
 `rustToolchain`, so every crate built with it rebuilds). A crate2nix
 workspace builds for such a target with a cross package set whose
 platform names the rustc target (`crossSystem.rust.rustcTarget`).
@@ -44,6 +45,27 @@ features (`CARGO_CFG_TARGET_HAS_ATOMIC`, `CARGO_CFG_TARGET_FEATURE`) from
 exports in `preConfigure`. It tells build scripts the target is `unix`
 (`CARGO_CFG_TARGET_FAMILY`, `CARGO_CFG_UNIX`) after `preConfigure`, where
 it cannot be corrected.
+
+## One toolchain for all crates
+
+A crate that several workspaces build is one derivation, built and
+cached once, only when they build it alike: the same toolchain
+derivation, nixpkgs, crate version, features and settings. A toolchain
+of its own (another nixpkgs, the dev shell's toolchain, untimed beside
+timed) builds every crate again. So, in every crate2nix workspace:
+
+- Build with the overlay's `pkgs.rustToolchain` and
+  `pkgs.rustLintToolchain` (crate2nixWorkspace and `flakeModules.rust`
+  do; `flakeModules.rust` ignores `conventions.rust.toolchain` for
+  crates). Do not override them in a flake.
+- Take nixpkgs from the conventions' `nixpkgs` (rule `nix`).
+- Turn on `timeRustc` ("Workspaces" below) and set `repository`
+  ("Source paths"): with it every dependency gets the same
+  `--remap-path-prefix`, whatever the repository.
+- Keep the `Cargo.lock` files of workspaces that build the same crates
+  at the same versions, above all of workspaces that depend on each other
+  by path: they share crates only where all of the above match. A
+  monorepo checks that its locks agree.
 
 ## Linker
 
@@ -278,15 +300,15 @@ The clippy derivation compiles with `pkgs.rustLintToolchain`, the
 toolchain with clippy, for rustc and clippy-driver both, so clippy-driver's
 sysroot is the rustc it wraps. The dependencies' rlibs come from
 `pkgs.rustToolchain`; both toolchains hold fenix's one rustc component, so
-they link. `flakeModules.rust` sets both to its own toolchain.
+they link. `flakeModules.rust` builds with both, not with the dev
+shell's `conventions.rust.toolchain`.
 
 The overlay's `buildRustCrate` is crate2nix's (`nix/build-rust-crate` of
 the conventions' `crate2nix` input: a copy of nixpkgs' build-rust-crate),
 called with the given nixpkgs' packages (stdenv, jq, ...), as nixpkgs'
 `all-packages.nix` calls its own. It evaluates faster than nixpkgs' and
-has clippy-driver (`useClippy`, `clippy`) on every nixpkgs, so the
-packages, tests and clippy of a workspace build on one set of dependency
-derivations, also on a stable nixpkgs that NixOS hosts follow.
+has clippy-driver (`useClippy`, `clippy`), so the packages, tests and
+clippy of a workspace build on one set of dependency derivations.
 
 - The crates follow the `crate2nix` input: an update of it that changes
   its copy rebuilds every crate, host binaries included.
@@ -295,14 +317,9 @@ derivations, also on a stable nixpkgs that NixOS hosts follow.
   `CARGO_CFG_TARGET_ENV` is the target's `target_env` as rustc reports
   it: `gnu` for a Linux gnu target, `musl` for a static build, empty on
   macOS.
-- That value comes from `rust.platform.env`, which an older nixpkgs' lib
-  lacks: the overlay adds it to the host platform, and to the build
-  platform when it is the host platform (build-rust-crate compares the
-  two to tell a cross build), from the `nixpkgs` input's
-  `lib/systems/rustc-target-env.nix`. An update of that table rebuilds the
-  crates of such a nixpkgs. Check `rust-crate2nix-stable` builds the
-  fixture, its clippy and the `repository` paths on the conventions'
-  `nixpkgs-stable`.
+- That value comes from the platform's `rust.platform.env`, which
+  nixpkgs' lib has from 26.11 on: the overlay needs nixpkgs 26.11 or
+  later.
 
 The binaries' targets compile in subshells of make, which see only
 exported variables. crate2nix's build-crate.nix exports `RUSTC_DRIVER`, so
@@ -471,8 +488,10 @@ With `flakeModules.rust`, the same through `conventions.rust.workspace`:
 `crateOverrides`, `testCrateOverrides`, `testInputs` (every test),
 `crateTestInputs.<member>`, `crateTestKinds.<member>`, `crate2nixTests`, `crate2nixClippy`,
 `timeRustc`, `featureUnification`, `applyCargoProfiles`, `crate2nixConfig`, `repository` (the workspace is then read from
-`root` + `conventions.projectPath`, which must be `conventions.src`'s
-files) and `cargoTest` (the cargo `rust-test` check; only it runs doc
+`root` + `conventions.projectPath`, or `root` + `repository.path` where
+that is set, which must be `conventions.src`'s files; a project published
+as a repository of its own from a larger one sets `root` to itself and
+`path = ""`) and `cargoTest` (the cargo `rust-test` check; only it runs doc
 tests, unless `crateTestKinds` lists `"doc"`).
 
 ### Release profile (`applyCargoProfiles`)

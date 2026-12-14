@@ -1,8 +1,7 @@
 # jj from the release binaries of the jj project (static musl on Linux),
-# pinned in release.json. nixpkgs' jujutsu reaches nixos-unstable days after
-# a release, and flake.lock takes it up to a week later; the `Update jj`
-# workflow pins a new release within hours. No build: the binary is
-# downloaded.
+# pinned in release.json. nixpkgs' jujutsu reaches the NixOS release weeks
+# after a jj release, if at all; the `Update jj` workflow pins a new
+# release within hours. No build: the binary is downloaded.
 {
   lib,
   stdenvNoCC,

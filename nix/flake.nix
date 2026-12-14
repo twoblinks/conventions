@@ -2,11 +2,12 @@
   description = "Dev shell and reusable flake-parts modules of the conventions repo";
 
   inputs = {
-    # Flakes of other repositories follow these two, so that all of them
-    # build from the same nixpkgs revisions: dev shells `nixpkgs`, NixOS
-    # hosts `nixpkgs-stable` (here only in the check rust-crate2nix-stable).
-    nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.xz";
-    nixpkgs-stable.url = "git+https://github.com/NixOS/nixpkgs?ref=nixos-26.11&shallow=1";
+    # Flakes of other repositories follow `nixpkgs`, so that dev shells,
+    # crate builds and NixOS hosts all build from the same NixOS release
+    # (the oldest that overlays.rust supports). `nixpkgs-stable` is kept
+    # for compatibility: a follows of `nixpkgs`, for flakes that follow it.
+    nixpkgs.url = "git+https://github.com/NixOS/nixpkgs?ref=nixos-26.11&shallow=1";
+    nixpkgs-stable.follows = "nixpkgs";
     flake-parts.url = "git+https://github.com/hercules-ci/flake-parts?shallow=1";
     flake-parts.inputs.nixpkgs-lib.follows = "nixpkgs";
     # Rust toolchains. Only its stable channel data is used, not its nightly
@@ -15,7 +16,8 @@
     fenix.inputs.nixpkgs.follows = "nixpkgs";
     fenix.inputs.rust-analyzer-src.follows = "";
     # The coding agents' CLIs (Claude Code, Codex) for the dev container,
-    # updated daily: nixpkgs' trail their releases.
+    # updated daily: nixpkgs' trail their releases. Built against our
+    # nixpkgs, so its binary cache does not have them.
     llm-agents.url = "git+https://github.com/numtide/llm-agents.nix?shallow=1";
     llm-agents.inputs.nixpkgs.follows = "nixpkgs";
     llm-agents.inputs.flake-parts.follows = "flake-parts";
@@ -165,30 +167,43 @@
 
               # flakeModules.rust passes `workspace.repository` on to
               # crate2nixWorkspace, with the workspace at
-              # `conventions.projectPath` below its root.
+              # `conventions.projectPath` below its root, or at its `path`.
               rust-module-repository =
                 let
                   cratePath =
-                    repository:
+                    projectPath: repository:
                     let
                       flake = moduleFlake {
                         name = "rust-module-repository";
                         modules = [ flakeModules.rust ];
                         config.perSystem.conventions = {
                           src = ./checks/rust-workspace;
-                          projectPath = "checks/rust-workspace";
+                          inherit projectPath;
                           rust.workspace = { inherit repository; };
                         };
                       };
                     in
                     flake.checks.${system}.crate-hello.CRATE_PATH_IN_REPOSITORY or null;
+                  url = "https://example.com/fixture";
                 in
                 assert lib.assertMsg (
-                  cratePath {
+                  cratePath "checks/rust-workspace" {
                     root = ./.;
-                    url = "https://example.com/fixture";
+                    inherit url;
                   } == "checks/rust-workspace/crates/hello"
-                  && cratePath null == null
+                  &&
+                    cratePath "elsewhere/project" {
+                      root = ./checks;
+                      path = "rust-workspace";
+                      inherit url;
+                    } == "rust-workspace/crates/hello"
+                  &&
+                    cratePath "elsewhere/project" {
+                      root = ./checks/rust-workspace;
+                      path = "";
+                      inherit url;
+                    } == "crates/hello"
+                  && cratePath "checks/rust-workspace" null == null
                 ) "flakeModules.rust: workspace.repository does not reach crate2nixWorkspace";
                 pkgs.writeText "rust-module-repository" "";
 
@@ -239,9 +254,16 @@
                 )
               )
             );
-            # Every rustc call prints an `@tb-rustc` line into the build log
-            # (skill `rust-build`).
+            # Every rustc call prints an `@tb-rustc` line into the build log,
+            # and `file!()` is relative to this repository's root, wherever
+            # the flake is fetched from (skill `rust-build`, "One toolchain
+            # for all crates").
             conventions.rust.workspace.timeRustc = true;
+            conventions.rust.workspace.repository = {
+              root = ../.;
+              path = "";
+              url = "https://github.com/twoblinks/conventions";
+            };
             # cargo: jjx asks it for the build directories of a workspace.
             conventions.rust.workspace.testInputs = [
               config.conventions.rust.toolchain

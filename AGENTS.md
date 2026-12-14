@@ -68,8 +68,10 @@ Tooling:
   (`nix/modules/claude-sandbox.nix`, with its check). See
   [docs/claude-sandbox.md](docs/claude-sandbox.md).
 
-- `nix/flake.lock` pins nixpkgs; flakes that use these modules follow its
-  `nixpkgs` and `nixpkgs-stable` inputs (rule `nix`).
+- `nix/flake.lock` pins nixpkgs, a NixOS release; flakes that use these
+  modules follow its `nixpkgs` input (rule `nix`). `nixpkgs-stable` is
+  kept, as a follows of `nixpkgs`, for compatibility with flakes that
+  follow it.
 
 ## Editing
 

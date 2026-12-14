@@ -19,9 +19,8 @@
 #   toolchain, compiles the repository's own crates with
 #   pkgs.rustLocalCrateSettings, and every crate without bitcode in its
 #   rlib unless pkgs.rustEmbedBitcode (on with LTO). An update of the
-#   `crate2nix` input that changes its copy rebuilds all crates; on an
-#   older nixpkgs, one of lib/systems/rustc-target-env.nix in the
-#   `nixpkgs` input too (check rust-crate2nix-stable).
+#   `crate2nix` input that changes its copy rebuilds all crates. Needs
+#   nixpkgs 26.11 or later.
 # - pkgs.buildRustCrateForProfiles: the same buildRustCrate (toolchain,
 #   clippy, docs-free sources of local crates) without the settings above:
 #   no rustLocalCrateSettings and no `-C embed-bitcode=no` of its own. For
@@ -125,51 +124,16 @@ let
   # the `crate2nix` input), called with the given nixpkgs' packages. It
   # evaluates faster than nixpkgs' and builds the same on every nixpkgs,
   # with clippy-driver (`useClippy`); its rustc and cargo do not matter:
-  # the overlay replaces both.
+  # the overlay replaces both. It sets `CARGO_CFG_TARGET_ENV` from the
+  # platform's `rust.platform.env` (Rust's `target_env`), which nixpkgs'
+  # lib has from 26.11 on, the oldest nixpkgs the overlay supports.
   buildRustCrateOfCrate2nix = import "${inputs.crate2nix}/nix/build-rust-crate" { };
   buildRustCrateWithClippy =
     final: _prev:
-    let
-      buildRustCrate = buildRustCrateOfCrate2nix.buildRustCrateForPkgs final;
-      inherit (final.stdenv) hostPlatform;
-    in
-    if hostPlatform.rust.platform ? env then
-      buildRustCrate
-    else
-      buildRustCrate.override {
-        stdenv = withTargetEnv (if hostPlatform.libc == null then final.stdenvNoCC else final.stdenv);
-      };
-  # That build-rust-crate sets `CARGO_CFG_TARGET_ENV` from the platform's
-  # `rust.platform.env` (Rust's `target_env`), which an older nixpkgs' lib
-  # lacks: the value the `nixpkgs` input's lib gives it. The build
-  # platform gets it too when it is the host platform: build-rust-crate
-  # compares the two to tell a cross build. The stdenv's mkDerivation
-  # stays, so its derivations are the same.
-  withTargetEnv =
-    stdenv:
-    let
-      inherit (stdenv) hostPlatform buildPlatform;
-      targetEnv = import "${inputs.nixpkgs}/lib/systems/rustc-target-env.nix";
-      withEnv =
-        platform:
-        platform
-        // {
-          rust = platform.rust // {
-            platform = platform.rust.platform // {
-              env = targetEnv.${platform.rust.rustcTargetSpec} or "";
-            };
-          };
-        };
-      host = withEnv hostPlatform;
-    in
-    if hostPlatform.rust.platform ? env then
-      stdenv
-    else
-      stdenv
-      // {
-        hostPlatform = host;
-        buildPlatform = if buildPlatform == hostPlatform then host else buildPlatform;
-      };
+    assert lib.assertMsg (
+      final.stdenv.hostPlatform.rust.platform ? env
+    ) "overlays.rust needs nixpkgs 26.11 or later: this nixpkgs' lib has no `rust.platform.env`.";
+    buildRustCrateOfCrate2nix.buildRustCrateForPkgs final;
   # buildRustCrate with the overlay's toolchains, before its settings.
   toolchainBuildRustCrate =
     final: prev:
@@ -677,16 +641,6 @@ in
           lockFile = staleLock;
         }).cargoNixCurrent.drvPath
       );
-      # The fixture on the stable nixpkgs (`nixpkgs-stable`): crate2nix's
-      # buildRustCrate with an older nixpkgs' packages and lib (the
-      # overlay's `rust.platform.env`).
-      stablePkgs =
-        inputs.nixpkgs-stable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.extend
-          inputs.self.overlays.rust;
-      stableFixture = stablePkgs.crate2nixWorkspace { root = ../checks/rust-workspace; };
-      stableClippy = stableFixture.clippy "hello";
-      stableRepository = (stablePkgs.crate2nixWorkspace repositoryArgs).members.hello;
-
       # ../checks/rust-profiles with Cargo's profiles: `app` (a binary with
       # a build script), the proc macro `answer` and the dependency `dep`.
       # On without `applyCargoProfiles`: its Cargo.toml has a
@@ -803,8 +757,12 @@ in
       # The overlay's rustc is the dev shell's, buildRustCrate builds with it
       # and applies the local settings to local crates only; the crate
       # overrides take its cargo, not nixpkgs'; a cross set builds its
-      # build-platform crates with the native toolchain.
+      # build-platform crates with the native toolchain; a native build
+      # passes no `--target`, to a member nor to its dependency.
       checks.rust-overlay =
+        assert lib.assertMsg (
+          !has "--target" fixture.members.hello && !has "--target" (greetOf fixture.members.hello)
+        ) "overlays.rust: a native build passes --target";
         assert lib.assertMsg (lib.elem rustPkgs.rustToolchain hello.nativeBuildInputs)
           "overlays.rust: buildRustCrate does not use pkgs.rustToolchain";
         assert lib.assertMsg (
@@ -1287,31 +1245,6 @@ in
           log=${staleOverride}/testBuildFailure.log
           grep -F 'Cargo.nix is stale' $log
           if grep 'Cargo\.\(toml\|nix\): ' $log; then exit 1; fi
-          touch $out
-        '';
-
-      # overlays.rust on the stable nixpkgs: a native build, not taken
-      # for a cross build (no `--target`); the clippy derivation runs
-      # clippy-driver, for the binary's tests too, with the stable packages
-      # (stdenv), and its dependency is the package's derivation;
-      # `repository`'s file!() paths as on the unstable one. Built: the
-      # package, clippy and the paths.
-      checks.rust-crate2nix-stable =
-        assert lib.assertMsg (
-          !has "--target" stableFixture.members.hello
-          && !has "--target" (greetOf stableFixture.members.hello)
-          && has ''RUSTC_DRIVER="clippy-driver"'' stableClippy
-          && has "\\tbuild_bin_test \"%s\"" stableClippy
-          && !has "\\tbuild_bin_test \"%s\"" stableFixture.members.hello
-          && has "CAP_LINTS RUSTC_DRIVER" stableClippy
-          && stableClippy.stdenv == stablePkgs.stdenv
-          && stableFixture.members.hello.stdenv == stablePkgs.stdenv
-          && (greetOf stableFixture.members.hello).drvPath == (greetOf stableClippy).drvPath
-        ) "overlays.rust: on the stable nixpkgs, clippy is missing or builds on other derivations";
-        pkgs.runCommand "rust-crate2nix-stable" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
-          : ${stableFixture.members.hello} ${stableClippy}
-          ${stableRepository}/bin/hello --locations > locations
-          diff -u ${repositoryLocations} locations
           touch $out
         '';
     };

@@ -16,6 +16,9 @@
 # has a `[profile.release]` (or with `workspace.applyCargoProfiles =
 # true`), they build with it, which must be the standard, and get the
 # check `cargo-profile` (crate2nixWorkspace's `applyCargoProfiles`).
+# The crates build with overlays.rust's toolchain on the flake's nixpkgs,
+# not with `toolchain`, so that they are the same derivations as in other
+# flakes (skill `rust-build`).
 {
   core,
   module,
@@ -75,7 +78,7 @@ in
           type = lib.types.package;
           default = fenixStable pkgs [ ] components;
           defaultText = lib.literalMD "fenix's latest stable with cargo, clippy, rust-analyzer, rust-src, rustc and rustfmt (`rust-toolchain.nix`)";
-          description = "Rust toolchain for builds for the host, e.g. crate2nix's `buildRustCrate`. Without `targets`, so that adding one rebuilds no crate for the host.";
+          description = "Rust toolchain of the dev shell (with `targetToolchain`) and of `rust-test`. Without `targets`, so that adding one rebuilds nothing for the host. The crate2nix packages, tests, clippy and the lint build with overlays.rust's `rustToolchain` and `rustLintToolchain` instead, also when this is set.";
         };
         targetToolchain = lib.mkOption {
           type = lib.types.package;
@@ -153,7 +156,13 @@ in
                 options = {
                   root = lib.mkOption {
                     type = lib.types.path;
-                    description = "The repository's root as a path; `conventions.projectPath` below it is the workspace.";
+                    description = "The repository's root as a path; `path` below it is the workspace.";
+                  };
+                  path = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    example = "";
+                    description = "The workspace's directory below `root` (\"\" for `root` itself); null: `conventions.projectPath`. Set it for a project that is published as a repository of its own from a larger one, whose `root` is then the project wherever its flake is fetched from.";
                   };
                   url = lib.mkOption {
                     type = lib.types.str;
@@ -213,15 +222,11 @@ in
       # not valid") until something has built it.
       inherit (config.conventions) src;
       toolchainFile = "${src}/rust-toolchain.toml";
-      # overlays.rust with this module's toolchain, also for the lint and
-      # clippy: clippy-driver and the rustc of the rlibs it reads are one
-      # derivation then.
-      rustPkgs = (pkgs.extend conventions.overlays.rust).extend (
-        _: _: {
-          rustToolchain = cfg.toolchain;
-          rustLintToolchain = cfg.toolchain;
-        }
-      );
+      # overlays.rust with its own toolchains (`rustToolchain`, and
+      # `rustLintToolchain` for the lint and clippy), not the dev shell's
+      # `toolchain`: a crate is then the same derivation as in every other
+      # flake that builds it alike on the same nixpkgs.
+      rustPkgs = pkgs.extend conventions.overlays.rust;
       # With a repository, the workspace is read from below its root, not
       # from `conventions.src`: that is a copy in the store, whose crates
       # crate2nixWorkspace could not place in the repository. The
@@ -231,31 +236,36 @@ in
           src
         else
           let
-            root =
-              if config.conventions.projectPath == "" then
-                ws.repository.root
-              else
-                lib.path.append ws.repository.root config.conventions.projectPath;
+            path = if ws.repository.path == null then config.conventions.projectPath else ws.repository.path;
+            root = if path == "" then ws.repository.root else lib.path.append ws.repository.root path;
           in
           assert lib.assertMsg
             (
               builtins.hashFile "sha256" (root + "/Cargo.toml") == builtins.hashFile "sha256" "${src}/Cargo.toml"
             )
-            "conventions.rust.workspace.repository: ${toString root} (root and conventions.projectPath) is not the workspace of conventions.src";
+            "conventions.rust.workspace.repository: ${toString root} (root and path) is not the workspace of conventions.src";
           root;
-      workspace = rustPkgs.crate2nixWorkspace {
-        root = workspaceRoot;
-        inherit (ws)
-          crateOverrides
-          testCrateOverrides
-          timeRustc
-          repository
-          featureUnification
-          applyCargoProfiles
-          ;
-        # Only when defined: a Cargo.nix without the argument takes none.
-        crate2nixConfig = lib.optional options.conventions.rust.workspace.crate2nixConfig.isDefined ws.crate2nixConfig;
-      };
+      # A set `toolchain` does not reach the crates nor the lint: say so
+      # where they are built rather than ignore it silently.
+      toolchainSet = options.conventions.rust.toolchain.highestPrio < (lib.mkOptionDefault null).priority;
+      workspace =
+        lib.warnIf toolchainSet
+          "conventions.rust.toolchain is set, but the crate2nix crates, their clippy and the lint build with overlays.rust's toolchains (skill `rust-build`, \"One toolchain for all crates\"); it applies to the dev shell and `rust-test` only"
+          (
+            rustPkgs.crate2nixWorkspace {
+              root = workspaceRoot;
+              inherit (ws)
+                crateOverrides
+                testCrateOverrides
+                timeRustc
+                featureUnification
+                applyCargoProfiles
+                ;
+              repository = if ws.repository == null then null else { inherit (ws.repository) root url; };
+              # Only when defined: a Cargo.nix without the argument takes none.
+              crate2nixConfig = lib.optional options.conventions.rust.workspace.crate2nixConfig.isDefined ws.crate2nixConfig;
+            }
+          );
       crate2nixClippy = ws.crate2nix && ws.crate2nixClippy;
     in
     lib.mkIf cfg.enable (
@@ -325,17 +335,20 @@ in
             };
           }
           // lib.optionalAttrs (builtins.pathExists toolchainFile) {
-            # rust-toolchain.toml (for rustup users) names the same version.
+            # rust-toolchain.toml (for rustup users) names the same version
+            # as the dev shell's toolchain and the one that builds the crates.
             rust-toolchain =
               let
                 wanted = (lib.importTOML toolchainFile).toolchain.channel;
               in
               pkgs.runCommand "rust-toolchain" { } ''
-                have=$(${cfg.toolchain}/bin/rustc --version | cut -d" " -f2)
-                if [ "$have" != "${wanted}" ]; then
-                  echo "rust-toolchain.toml wants ${wanted}, the Nix toolchain is $have" >&2
-                  exit 1
-                fi
+                for tc in ${cfg.toolchain} ${rustPkgs.rustToolchain}; do
+                  have=$("$tc/bin/rustc" --version | cut -d" " -f2)
+                  if [ "$have" != "${wanted}" ]; then
+                    echo "rust-toolchain.toml wants ${wanted}, the Nix toolchain $tc is $have" >&2
+                    exit 1
+                  fi
+                done
                 touch "$out"
               '';
           };

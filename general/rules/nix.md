@@ -41,11 +41,12 @@ paths:
   suffix keeps it from hiding an installed copy under the plain name and
   says which one runs (skill `nix-devshell`, "Commands").
 - nixpkgs comes from the conventions flake too, never from an own input:
-  dev shell flakes set `nixpkgs.follows = "conventions/nixpkgs"`
-  (nixos-unstable), flakes with NixOS hosts
-  `nixpkgs.follows = "conventions/nixpkgs-stable"`, and their other inputs
-  follow that `nixpkgs`. All repositories then build from the same
-  revisions and share binary cache entries. `nix flake update conventions`
+  every flake sets `nixpkgs.follows = "conventions/nixpkgs"` (the NixOS
+  release, for dev shells, hosts and builds alike), and its other inputs
+  follow that `nixpkgs`. No second nixpkgs (such as nixos-unstable): all
+  repositories then build from one revision and share binary cache
+  entries, also of Rust crates (skill `rust-build`, "One toolchain for
+  all crates"). `nix flake update conventions`
   moves to the current pins; in a monorepo with the conventions as a
   relative input, its lock tool keeps the copies of the locks instead.
 - `flake-update` (dev shell, feature `nix`) updates every `flake.lock` of
