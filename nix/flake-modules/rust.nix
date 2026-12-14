@@ -174,7 +174,7 @@ in
               ]
             );
             default = null;
-            description = "How the crate2nix builds resolve the features of the dependencies: \"workspace\" for all members together (as `cargo build` at the workspace root), so that the packages share one derivation of each dependency and the tests and clippy a second one; \"package\" for each member on its own; null for \"workspace\" where Cargo.nix takes the argument and \"package\" otherwise (pkgs.crate2nixWorkspace's `featureUnification`, skill `rust-build`).";
+            description = "How the crate2nix builds resolve the features of the dependencies: \"workspace\" for all members together (as `cargo build` at the workspace root), so that the packages share one derivation of each dependency and the tests and clippy a second one; \"package\" for each member on its own; null for \"workspace\" where Cargo.nix has the setting (`crate2nixConfig`, or the argument of an older one) and \"package\" otherwise (pkgs.crate2nixWorkspace's `featureUnification`, skill `rust-build`).";
           };
           timeRustc = lib.mkEnableOption "an `@tb-rustc` line in the build log for every rustc call of the crate2nix packages, tests and clippy (pkgs.crate2nixWorkspace's `timeRustc`; skill `rust-build`)";
           applyCargoProfiles = lib.mkOption {
