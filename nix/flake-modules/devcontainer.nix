@@ -156,14 +156,9 @@ in
         # By digest: it runs with Docker's socket.
         nixImage = "nixos/nix:${nixImageVersion}@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470";
         builderVolume = "${cfg.name}-devc-builder-${nixImageVersion}";
-        # llm-agents.nix's cache of the agents' builds, which the builder
-        # does not take from that flake. Always: whether the image has
-        # agents would evaluate them, and their flake, here.
-        builderNixConfig = lib.concatStringsSep "\n" [
-          "extra-experimental-features = nix-command flakes"
-          "extra-substituters = https://cache.numtide.com"
-          "extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
-        ];
+        # The agents (llm-agents.nix) are built against the conventions'
+        # nixpkgs, so no other cache has them.
+        builderNixConfig = "extra-experimental-features = nix-command flakes";
       };
 
       image = pkgs.callPackage ../devcontainer/image.nix {
