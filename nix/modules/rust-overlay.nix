@@ -32,8 +32,10 @@
 #   Cargo.nix: the members' packages, each member's tests and clippy, the
 #   lint, and the check that Cargo.nix is current
 #   (flake-modules/crate2nix-workspace.nix). flakeModules.rust builds with it.
-# - pkgs.crate2nixConfigLib: crate2nix's `crate2nixConfig` library, which
-#   crate2nixWorkspace passes to a Cargo.nix that takes it.
+# - pkgs.crate2nixConfigLib: crate2nix's `crate2nixConfig` library, and
+#   pkgs.cargoNixLib: crate2nix's whole Nix library (null for a crate2nix
+#   without it), which crate2nixWorkspace passes to a Cargo.nix that takes
+#   them.
 # - pkgs.crate2nixMembers src (or `{ root; applyCargoProfiles ? null; }`):
 #   its `members`, `{ <member> = package; }`.
 # - pkgs.rustToolchainPlatform: rustPlatform (buildRustPackage) with it, for
@@ -1127,14 +1129,14 @@ in
         assert lib.assertMsg (
           !profilesNull.success
         ) "crate2nixWorkspace: a module's applyCargoProfiles = null is not refused";
-        # The base config of crate2nix.json ("0.16-workspace"): the
+        # The base config of crate2nix-config.nix ("0.16-workspace"): the
         # workspace's crates show their warnings, which a module can turn
         # off with the base config.
         assert lib.assertMsg (
           untimed.members.hello.capLints or null == "warn"
           && (greetOf untimed.members.hello).capLints or null == "warn"
           && withoutBaseConfig.members.hello.capLints or null != "warn"
-        ) "crate2nixWorkspace: the base config of crate2nix.json does not apply";
+        ) "crate2nixWorkspace: the base config of crate2nix-config.nix does not apply";
         pkgs.runCommand "rust-crate2nix-config" { } "touch $out";
       checks.rust-crate2nix-repository =
         let

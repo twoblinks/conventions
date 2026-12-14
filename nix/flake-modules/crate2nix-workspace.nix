@@ -80,7 +80,8 @@
 # A Cargo.nix that takes `crate2nixConfig` gets the settings above as a
 # module (`conventionsModule`) and the workspace's modules
 # (`crate2nixConfig`) with it, and, where it takes `crate2nixLib`,
-# pkgs.crate2nixConfigLib (skill `rust-build`, "crate2nixConfig").
+# pkgs.cargoNixLib and pkgs.crate2nixConfigLib (skill `rust-build`,
+# "crate2nixConfig").
 { pkgs, lib }:
 {
   # Directory with Cargo.toml, Cargo.lock and Cargo.nix: a path or a store
@@ -331,8 +332,8 @@ let
   # below as a module instead of as arguments, which would beat every
   # module, the workspace's included.
   takesConfig = cargoNixArgs ? crate2nixConfig;
-  # One generated with a base config takes crate2nix's config library
-  # (`crate2nixLibDefault = false` in crate2nix.json: no default).
+  # One generated without crate2nix's library takes it
+  # (`"crate2nixLibDefault": false` in crate2nix-generate.json: no default).
   takesLib = cargoNixArgs ? crate2nixLib;
   configModules = lib.toList crate2nixConfig;
   unification =
