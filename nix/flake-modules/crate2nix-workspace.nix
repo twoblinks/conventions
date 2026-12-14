@@ -413,7 +413,12 @@ let
     crate2nixConfig = [ conventionsModule ] ++ configModules;
   }
   // lib.optionalAttrs takesLib {
-    crate2nixLib = { inherit (pkgs) crate2nixConfigLib; };
+    # `crate2nixConfigLib` for a Cargo.nix generated with a base config,
+    # `cargoNixLib` for one generated with `"embedLib": false`.
+    crate2nixLib = {
+      inherit (pkgs) crate2nixConfigLib;
+    }
+    // lib.optionalAttrs ((pkgs.cargoNixLib or null) != null) { inherit (pkgs) cargoNixLib; };
   };
   importCargoNix =
     overrides:
