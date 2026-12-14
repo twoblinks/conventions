@@ -6,7 +6,7 @@
     # build from the same nixpkgs revisions: dev shells `nixpkgs`, NixOS
     # hosts `nixpkgs-stable` (here only in the check rust-crate2nix-stable).
     nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.xz";
-    nixpkgs-stable.url = "git+https://github.com/NixOS/nixpkgs?ref=nixos-26.05&shallow=1";
+    nixpkgs-stable.url = "git+https://github.com/NixOS/nixpkgs?ref=nixos-26.11&shallow=1";
     flake-parts.url = "git+https://github.com/hercules-ci/flake-parts?shallow=1";
     flake-parts.inputs.nixpkgs-lib.follows = "nixpkgs";
     # Rust toolchains. Only its stable channel data is used, not its nightly

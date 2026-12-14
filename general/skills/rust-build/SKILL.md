@@ -113,13 +113,16 @@ Change them with an overlay after `overlays.rust`:
 ### Registry crate fixes (`crateFixes`)
 
 The overlay's `pkgs.defaultCrateOverrides` adds fixes for registry crates
-whose builds are not reproducible (`crateFixes` in
+whose builds are not reproducible or do not cross-compile (`crateFixes` in
 `nix/modules/rust-overlay.nix`, check `rust-crate-fixes`): a crate that
 differs between two builds breaks every crate built on the other build
 when a cache serves both ("can't find crate", E0463/E0460). Look for one
 with `nix build --rebuild` on the crate's derivation. Fixed:
 multiversion-macros 0.8 (exr's), whose dispatcher lists its
-targets in HashMap order; 0.9 has the fix. A workspace's own
+targets in HashMap order; 0.9 has the fix. aws-lc-sys 0.42 and later,
+which nixpkgs links to its aws-lc, whose static build does not
+cross-compile: cross builds use the AWS-LC that aws-lc-sys bundles, with
+CMake. A workspace's own
 `crateOverrides` for such a crate replace the fix: merge it in
 (`pkgs.defaultCrateOverrides.<crate> attrs // { ... }`).
 

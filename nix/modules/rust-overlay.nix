@@ -40,7 +40,8 @@
 #   Rust packages we build ourselves with cargo. Its cargoSetupHook brings
 #   pkgs.rustBuildDirHook.
 # - pkgs.defaultCrateOverrides: nixpkgs' with fixes for registry crates
-#   that do not build reproducibly (crateFixes below), and with the
+#   that do not build reproducibly or do not cross-compile (crateFixes
+#   below), and with the
 #   overlay's cargo where one names nixpkgs' (proc-macro-crate patches in
 #   the path of `buildPackages.cargo`), so that building the crates does
 #   not also fetch or build nixpkgs' rustc and cargo.
@@ -181,9 +182,9 @@ let
       # like cargo, so a build script that reads them (wgpu's) must agree.
       defaultTargetCfgFromRustc = true;
     };
-  # Fixes for registry crates whose builds are not reproducible, merged into
-  # pkgs.defaultCrateOverrides (a workspace's `crateOverrides` for the same
-  # crate replace them).
+  # Fixes for registry crates whose builds are not reproducible or do not
+  # cross-compile, merged into pkgs.defaultCrateOverrides (a workspace's
+  # `crateOverrides` for the same crate replace them).
   #
   # multiversion-macros 0.8 collects the targets of
   # `#[multiversion(targets(...))]` into a HashMap and writes the `cfg`
@@ -192,7 +193,22 @@ let
   # that uses the macro (exr), so its rlib differs between builds, and a
   # crate built on one build fails to link with the other ("can't find
   # crate", E0463/E0460). 0.9 uses a BTreeMap; exr 1.74 requires 0.8.
-  crateFixes = {
+  crateFixes = final: {
+    # aws-lc-sys 0.42 and later links nixpkgs' aws-lc, which does not
+    # cross-compile when static: its symbol pass runs `go run` with
+    # `-linkmode=external`, so Go links the build platform's tool with the
+    # target's C compiler. Cross builds use the AWS-LC that aws-lc-sys
+    # bundles, built with CMake, as nixpkgs does for aws-lc-sys before 0.42.
+    aws-lc-sys =
+      _:
+      lib.optionalAttrs (!lib.systems.equals final.stdenv.buildPlatform final.stdenv.hostPlatform) {
+        buildInputs = [ ];
+        nativeBuildInputs = [ final.buildPackages.cmake ];
+        env = {
+          AWS_LC_SYS_USE_SYSTEM = 0;
+          AWS_LC_SYS_CMAKE_BUILDER = 1;
+        };
+      };
     multiversion-macros =
       attrs:
       lib.optionalAttrs (lib.versionAtLeast attrs.version "0.8" && lib.versionOlder attrs.version "0.9") {
@@ -221,7 +237,7 @@ let
         base = (nixpkgs.${name} or (_: { })) attrs;
       in
       base // fix (attrs // base)
-    ) crateFixes;
+    ) (crateFixes final);
   # In a package set that runs on the build platform but targets another
   # (`pkgsStatic.buildPackages`, `pkgsCross.<x>.buildPackages`), the native
   # set's toolchain: it builds proc macros and build scripts, which run
@@ -814,9 +830,13 @@ in
 
       # The fixes of crateFixes still match the sources they patch:
       # multiversion-macros 0.8.1 has no HashMap left in its dispatcher;
-      # 0.9, which has the fix upstream, is left alone.
+      # 0.9, which has the fix upstream, is left alone. aws-lc-sys uses the
+      # AWS-LC it bundles in a cross build and nixpkgs' aws-lc natively.
       checks.rust-crate-fixes =
         let
+          awsLcSys = p: p.defaultCrateOverrides.aws-lc-sys { version = "0.47.0"; };
+          cross = awsLcSys rustPkgs.pkgsCross.aarch64-multiplatform-musl;
+          native = awsLcSys rustPkgs;
           version = "0.8.1";
           crate = {
             crateName = "multiversion-macros";
@@ -832,6 +852,12 @@ in
         assert lib.assertMsg (
           (rustPkgs.defaultCrateOverrides.multiversion-macros (crate // { version = "0.9.2"; })) == { }
         ) "overlays.rust: the multiversion-macros fix applies to 0.9, which needs none";
+        assert lib.assertMsg (
+          cross.env.AWS_LC_SYS_USE_SYSTEM == 0 && cross.buildInputs == [ ]
+        ) "overlays.rust: a cross build of aws-lc-sys links nixpkgs' aws-lc";
+        assert lib.assertMsg (
+          native.env.AWS_LC_SYS_USE_SYSTEM or null == 1
+        ) "overlays.rust: a native build of aws-lc-sys no longer links nixpkgs' aws-lc";
         pkgs.runCommand "rust-crate-fixes" { } ''
           tar xzf ${fixed.src}
           cd multiversion-macros-${version}
