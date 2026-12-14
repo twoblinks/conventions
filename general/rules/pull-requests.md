@@ -35,6 +35,18 @@ ownership so two agents do not make competing changes; keep the usual
 checks and independent review. Reporting alone is not a handoff. Ask about
 undiscussed architecture or scope before implementing it.
 
+A check that fails on the code where you run it (a lint, a build, a
+test) counts too, also when it fails only on your OS or in code you did
+not touch: get it fixed rather than silencing it (`--exclude`, a skipped
+target, an `allow` or `expect` without a real reason). When the fix is
+outside your change, check whether someone is already on it (open pull
+requests, other agents); if not, hand it to a sub-agent (without one, a
+branch of your own) with its own pull request, so that your work goes
+on. Meanwhile you may work around it locally, not in your commits; name
+the fix in your report and pull request. If the fix needs a design
+decision, ask. Reason: excluded failures stay broken, since each agent
+assumes another owns them, and CI on another OS may never see them.
+
 ## Branches
 
 Create a branch of your own for each pull request, as many as the work
