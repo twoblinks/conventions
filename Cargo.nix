@@ -456,7 +456,8 @@ rec {
     #   but with additional information which is used during dependency/feature resolution.
     # * `resolvedDependencies`: the selected default features reported by cargo - only included for debugging.
     # * `devDependencies` as of now not used by `buildRustCrate` but used to
-    #   inject test dependencies into the build
+    #   inject test dependencies into the build (only for the root crate and
+    #   workspace members)
 
     crates = {
       "agent-hook" = rec {
@@ -511,6 +512,7 @@ rec {
           filter = internal.sourceFilter;
           src = localCrate.src;
         };
+        libName = "agent-hook";
         dependencies = [
           {
             name = "clap";
@@ -604,7 +606,6 @@ rec {
         edition = "2021";
         readme = "README.md";
         sha256 = "1h8d9p3zc6f1g9qzlx3nycn27ml1riag87fwgap4m2qqs8iilmx0";
-        libName = "anstyle_parse";
         dependencies = [
           {
             name = "utf8parse";
@@ -628,7 +629,6 @@ rec {
         edition = "2021";
         readme = "README.md";
         sha256 = "0zxaxk176y1nhqgpdlinrpmr1s05jq33pcs7qiwciagz0nfwz9bn";
-        libName = "anstyle_query";
         dependencies = [
           {
             name = "windows-sys";
@@ -648,7 +648,6 @@ rec {
         edition = "2021";
         readme = "README.md";
         sha256 = "08a2hgf1c3xlj2lrs0lyjrnfgwcgml1dmm497n1fyk6qnb0h0b9c";
-        libName = "anstyle_wincon";
         dependencies = [
           {
             name = "anstyle";
@@ -734,7 +733,6 @@ rec {
         edition = "2018";
         readme = "README.md";
         sha256 = "0026j56901nzjraap3da0a8njw42j66zcxnn6s2s9aa5bcblhxjf";
-        libName = "cfg_if";
         authors = [ "Alex Crichton <alex@alexcrichton.com>" ];
         features = {
           "core" = [ "dep:core" ];
@@ -1315,7 +1313,6 @@ rec {
         version = "0.12.6";
         edition = "2024";
         sha256 = "0xfl0blfminbvagrvcrj546kcj2sq2cgscxxphyfhzd6kq16zz1q";
-        libName = "gix_path";
         authors = [ "Sebastian Thiel <sebastian.thiel@icloud.com>" ];
         dependencies = [
           {
@@ -1344,7 +1341,6 @@ rec {
         version = "0.1.21";
         edition = "2024";
         sha256 = "0508lrknnm0c2g27dlbjdbyyw7smkj1543g54dck6569klfvhgmy";
-        libName = "gix_trace";
         libDoctest = false;
         authors = [ "Sebastian Thiel <sebastian.thiel@icloud.com>" ];
         features = {
@@ -1359,7 +1355,6 @@ rec {
         version = "0.38.0";
         edition = "2024";
         sha256 = "1nmx5b6ak0izkhiql36brfdqhyhcxcb5k5vsn2gzp0dwnk681njv";
-        libName = "gix_url";
         authors = [ "Sebastian Thiel <sebastian.thiel@icloud.com>" ];
         dependencies = [
           {
@@ -1399,7 +1394,6 @@ rec {
         version = "0.3.6";
         edition = "2024";
         sha256 = "15qa4ikwwly6m052wx4h4961dy30b04g0xnc8sj5i55lj5jc988d";
-        libName = "gix_utils";
         authors = [ "Sebastian Thiel <sebastian.thiel@icloud.com>" ];
         dependencies = [
           {
@@ -1437,7 +1431,6 @@ rec {
         version = "0.11.4";
         edition = "2024";
         sha256 = "0sjsakvb86swhznhxdf8j92xgigmlmxbvaxxp01sin1yys08gbjd";
-        libName = "gix_validate";
         authors = [ "Sebastian Thiel <sebastian.thiel@icloud.com>" ];
         dependencies = [
           {
@@ -1656,7 +1649,6 @@ rec {
         edition = "2021";
         readme = "README.md";
         sha256 = "0lwasljrqxjjfk9l2j8lyib1babh2qjlnhylqzl01nihw14nk9ij";
-        libName = "linux_raw_sys";
         authors = [ "Dan Gohman <dev@sunfishcode.online>" ];
         features = {
           "core" = [ "dep:core" ];
@@ -1744,7 +1736,6 @@ rec {
         version = "2.3.2";
         edition = "2018";
         sha256 = "083jv1ai930azvawz2khv7w73xh8mnylk7i578cifndjn5y64kwv";
-        libName = "percent_encoding";
         authors = [ "The rust-url developers" ];
         features = {
           "default" = [ "std" ];
@@ -1762,7 +1753,6 @@ rec {
         edition = "2021";
         readme = "README.md";
         sha256 = "1nb6ly8kp65f724kj73ippc7lvydss24sm2vagk6qpklpg4pwplq";
-        libName = "proc_macro2";
         authors = [
           "David Tolnay <dtolnay@gmail.com>"
           "Alex Crichton <alex@alexcrichton.com>"
@@ -1810,7 +1800,6 @@ rec {
         edition = "2018";
         readme = "README.md";
         sha256 = "1i3if0m28dp9i3y941qkiprhxbvqj5y7h65sd71kcsg94xxxwplq";
-        libName = "r_efi";
         features = {
           "core" = [ "dep:core" ];
           "rustc-dep-of-std" = [ "core" ];
@@ -2067,18 +2056,6 @@ rec {
             ];
           }
         ];
-        devDependencies = [
-          {
-            name = "errno";
-            packageId = "errno";
-            rename = "libc_errno";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "libc";
-            packageId = "libc";
-          }
-        ];
         features = {
           "all-apis" = [
             "event"
@@ -2215,12 +2192,6 @@ rec {
             target = { target, features }: false;
           }
         ];
-        devDependencies = [
-          {
-            name = "serde_derive";
-            packageId = "serde_derive";
-          }
-        ];
         features = {
           "default" = [
             "std"
@@ -2317,13 +2288,6 @@ rec {
           {
             name = "zmij";
             packageId = "zmij";
-          }
-        ];
-        devDependencies = [
-          {
-            name = "serde";
-            packageId = "serde";
-            features = [ "derive" ];
           }
         ];
         features = {
@@ -2476,7 +2440,6 @@ rec {
           filter = internal.sourceFilter;
           src = localCrate.src;
         };
-        libName = "sysv_shm";
         dependencies = [
           {
             name = "libc";
@@ -2537,6 +2500,7 @@ rec {
           filter = internal.sourceFilter;
           src = localCrate.src;
         };
+        libName = "sysv-shm-gc";
         dependencies = [
           {
             name = "clap";
@@ -2642,7 +2606,6 @@ rec {
         edition = "2021";
         sha256 = "0945n8agp7kg6n6b35yyjb4g5xv2q22vrw15h6jj1nw76a99flgy";
         procMacro = true;
-        libName = "thiserror_impl";
         authors = [ "David Tolnay <dtolnay@gmail.com>" ];
         dependencies = [
           {
@@ -2695,7 +2658,6 @@ rec {
         edition = "2021";
         readme = "README.md";
         sha256 = "0qv54hz0sxmspjyr162z3435pnyylzjjhx3j4k1s359pqgb59ix2";
-        libName = "unicode_ident";
         authors = [ "David Tolnay <dtolnay@gmail.com>" ];
 
       };
@@ -2705,7 +2667,6 @@ rec {
         edition = "2018";
         readme = "README.md";
         sha256 = "0pd8b0kx8kf0zkfzhr1xn3q5kfwwgsn07q8ykaxb722j7nq3zkbm";
-        libName = "unicode_normalization";
         authors = [
           "kwantam <kwantam@gmail.com>"
           "Manish Goregaokar <manishsmail@gmail.com>"
@@ -2741,7 +2702,6 @@ rec {
         edition = "2024";
         readme = "readme.md";
         sha256 = "1r5w8y4aj42j1ikqw3axgxsgmmgqx9irl1k55g3418jkmqm7prgl";
-        libName = "windows_link";
 
       };
       "windows-link 0.2.1" = rec {
@@ -2750,7 +2710,6 @@ rec {
         edition = "2021";
         readme = "readme.md";
         sha256 = "1rag186yfr3xx7piv5rg8b6im2dwcf8zldiflvb22xbzwli5507h";
-        libName = "windows_link";
 
       };
       "windows-sys 0.101.0" = rec {
@@ -2759,7 +2718,6 @@ rec {
         edition = "2024";
         readme = "readme.md";
         sha256 = "0b01sbrijg62hhmnpxiv8c35n24k1n7pbxipfk4691j5bygxzlpf";
-        libName = "windows_sys";
         libDoctest = false;
         dependencies = [
           {
@@ -3030,7 +2988,6 @@ rec {
         edition = "2021";
         readme = "readme.md";
         sha256 = "1z7k3y9b6b5h52kid57lvmvm05362zv1v8w0gc7xyv5xphlp44xf";
-        libName = "windows_sys";
         libDoctest = false;
         dependencies = [
           {
