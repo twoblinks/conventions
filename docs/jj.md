@@ -8,8 +8,8 @@ Aliases for the daily round trip with a GitHub remote `origin`, from
 |---|---|
 | `jj on [bookmark]` | Fetch, then a new change on `bookmark@origin` (default `trunk()`). |
 | `jj nt` | A new change on `trunk()`, without fetching. |
-| `jj tug` | Move the closest bookmarks to the nearest pushable change. |
-| `jj push [-b name]` | Move the closest bookmark (or `name`) to the nearest pushable change and push it. |
+| `jj tug` | Move the closest bookmarks not on trunk to the nearest pushable change. |
+| `jj push [-b name]` | Move the closest bookmark not on trunk (or `name`) to the nearest pushable change and push it. |
 | `jj pr [-b name] [gh args]` | Push like `jj push` and open a pull request, or print the open one. With a new `name` on top of an open pull request: one stacked on it. |
 | `jj sync [base]` | Fetch and rebase the stack onto the latest `base@origin`. |
 | `jj pull [bookmark \| number]` | Fetch a branch or pull request, track it, and put local changes on top. |
@@ -215,10 +215,23 @@ tab's shell starts where its profile says, so `asession` types
 In tmux, tmux wins, also inside iTerm2.
 
 `jj push` without `-b` moves one bookmark: on a stack of branches the
-topmost; with several on that change it stops and asks for `-b`. Below a
-merged branch, trunk and the branch can share a commit: `jj push` then
-moves only the branch, `jj tug` both. The prompt shows the bookmark
-`jj push` picks, see [prompt.md](prompt.md).
+topmost; with several on that change it stops and asks for `-b`. A
+bookmark on a commit of trunk (`::trunk()`) is not the change's own: a
+merged branch, someone else's left over locally, or one just made on
+trunk. Without a bookmark of its own below the change:
+
+- `jj push` moves trunk's bookmark when it is the closest and alone on
+  its commit. With another bookmark there it stops and names it: `jj pr`
+  starts a new branch; `jj push -b <name>` pushes to it, for a branch just
+  made on trunk (not a merged one).
+- `jj pr` makes a new bookmark: `push-<change id>`, after
+  `$CONVENTIONS_BRANCH_PREFIX` if set.
+- `jj pull` syncs with trunk.
+- `jj tug` moves none: it never moves a bookmark on a commit of trunk.
+  Trunk's bookmark once ahead of trunk is not on one, and moves.
+
+The prompt shows the bookmarks `jj push` picks from, see
+[prompt.md](prompt.md).
 
 ## Use it
 

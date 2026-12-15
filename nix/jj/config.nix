@@ -17,8 +17,9 @@ in
 (formats.toml { }).generate "conventions.toml" (
   {
     revset-aliases = {
-      # Nearest local bookmark at or below `to`.
-      "closest_bookmark(to)" = "heads(::to & bookmarks())";
+      # Nearest local bookmarks at or below `to` that are not on trunk: one
+      # on trunk or behind it is a merged branch or someone else's.
+      "closest_bookmark(to)" = "heads(::to & bookmarks() ~ ::trunk())";
       # Nearest commit worth pushing: described and with changes, so the empty
       # working copy on top is skipped.
       "closest_pushable(to)" =
@@ -31,7 +32,9 @@ in
       ];
       tug = [
         "bookmark"
-        "advance"
+        "move"
+        "--from"
+        "closest_bookmark(closest_pushable(@))"
         "--to"
         "closest_pushable(@)"
       ];

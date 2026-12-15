@@ -36,9 +36,10 @@ unset __prompt_location __prompt_platform
 # - In a jj workspace (.jj, also colocated with .git): the jj config, and
 #   the change in CONVENTIONS_JJ. That is the working copy, or its nearest
 #   ancestor with changes if it is empty, as change ID prefix and the start
-#   of its description. In CONVENTIONS_JJ_BOOKMARK the closest bookmarks at
-#   or below @, those that jj push and jj pull pick (closest_bookmarked in
-#   tools/crates/jjx/src/flow.rs), with * when they differ from the remote.
+#   of its description. In CONVENTIONS_JJ_BOOKMARK the bookmarks jj push
+#   picks from (push in tools/crates/jjx/src/flow.rs), with * when they
+#   differ from the remote: the closest ones at or below @ that are not on
+#   trunk, else those on trunk's commit. With several, jj push asks which.
 #   Without snapshotting the working copy, as jj advises for prompts: until
 #   the next jj command, new edits do not count.
 #
@@ -60,7 +61,7 @@ __prompt_repo() {
       # One jj process for both: the change and the bookmarked commit, each
       # line tagged.
       local change='heads(::@ ~ empty())' out line
-      local bookmarked='heads(::@ & bookmarks() ~ ::trunk()-)'
+      local bookmarked='coalesce(heads(::@ & bookmarks() ~ ::trunk()), heads(::@ & bookmarks() ~ ::trunk()-))'
       out=$(jj log -R "${dir:-/}" --ignore-working-copy --no-pager \
         --color never --no-graph \
         -r "$change | $bookmarked" -T '

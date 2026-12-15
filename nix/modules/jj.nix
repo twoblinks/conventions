@@ -165,6 +165,14 @@ in
             jj describe --quiet -m "Add b"
             jj push
             [ "$(git --git-dir ../origin.git log --format=%s main)" = "$(printf 'Add b\ninit')" ]
+            # A local bookmark on trunk is no change's own: jj tug leaves it.
+            jj nt
+            jj bookmark create --quiet stray -r 'trunk()'
+            echo s > s
+            jj describe --quiet -m "Add s"
+            jj tug
+            [ "$(jj log --no-graph -r 'stray & trunk()' -T 'description.first_line()')" = "Add b" ]
+            jj abandon --quiet @
             jj nt
             echo c > c
             jj commit --quiet -m "Add c"
