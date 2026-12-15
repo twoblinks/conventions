@@ -41,6 +41,7 @@
         "url": "https://github.com/nix-community/crate2nix"
       },
       "original": {
+        "rev": "408952e5cdd2f38b31de134c6de995908a6a5186",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/nix-community/crate2nix"
