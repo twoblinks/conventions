@@ -25,7 +25,11 @@
     # pkgs.crate2nixConfigLib), and the crate2nix that writes it
     # (packages.crate2nix, the dev shell's). Its source only: consumers'
     # locks get none of crate2nix's own inputs.
-    crate2nix.url = "git+https://github.com/nix-community/crate2nix?shallow=1";
+    # Pinned to a commit, so that updating every input leaves it: the
+    # commit whose tree the monorepo's public/crate2nix holds. A sync of
+    # that directory bumps this rev to the synced commit, with
+    # `crate2nix generate` in every workspace.
+    crate2nix.url = "git+https://github.com/nix-community/crate2nix?shallow=1&rev=408952e5cdd2f38b31de134c6de995908a6a5186";
     crate2nix.flake = false;
   };
 
