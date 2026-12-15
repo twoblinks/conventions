@@ -59,390 +59,65 @@ let
     let
       loaded = crate2nixLib.cargoNixLib or { };
     in
-    if (loaded.interfaceVersion or null) == 1 then
+    if (loaded.interfaceVersion or null) == 2 then
       loaded
     else
-      throw "crate2nix: this Cargo.nix needs crate2nix's library (`crate2nixLib.cargoNixLib`) with interface version 1, `crate2nixLib` has ${
+      throw "crate2nix: this Cargo.nix needs crate2nix's library (`crate2nixLib.cargoNixLib`) with interface version 2, `crate2nixLib` has ${
         toString (loaded.interfaceVersion or "none")
       }: pass the library of a compatible crate2nix, or generate this file again with the crate2nix whose library you pass.";
 
-  crate2nixConfigLib = cargoNixLib.crate2nixConfigLib { inherit lib; };
+  # The attributes of this file, see `cargoNix` in crate2nix's library
+  # (cargo-nix.nix):
+  #
+  # * "public" attributes that we attempt to keep stable with new versions of
+  #   crate2nix: `rootCrate` (if there is a root crate), `workspaceMembers`,
+  #   `checks`, `allWorkspaceMembersChecks`, `allWorkspaceMembers`,
+  #   `registries` (with alternative registries), `defaultLocalCratesFileset`,
+  #   `crate2nixConfig`, `crate2nixConfigCrates`, `crate2nixConfigLayers`.
+  # * `rootCrate` and each of `workspaceMembers.<name>` have: `packageId`,
+  #   `build` (override the features with
+  #   `build.override { features = [ "default" "feature1" ... ]; }`),
+  #   `testBuildOnly` (the test executables, not run, overridable like
+  #   `build`), `checks` (those that crate2nixConfig enables, e.g.
+  #   `checks.tests`), `runTests` (runs selected tests of `testBuildOnly`,
+  #   e.g. `runTests { kinds = [ "integration" ]; targets = [ "api" ]; }`),
+  #   `testRunner` (runs the tests in the crate's directory in your
+  #   checkout, e.g. to update snapshots) and `debug` (debug support which
+  #   might change between releases).
+  # * `internal`: "private" attributes that may change in every new version
+  #   of crate2nix.
+  cargoNix = cargoNixLib.cargoNix {
+    inherit cargoNixArgs;
+    args = {
+      inherit
+        pkgs
+        fetchurl
+        lib
+        stdenv
+        buildRustCrateForPkgs
+        defaultCrateOverrides
+        rootFeatures
+        strictDeprecation
+        targetFeatures
+        extraTargetFlags
+        release
+        crate2nixConfig
+        crate2nixConfigFile
+        ;
+    };
 
-  # The modules of `crate2nixConfig` of users: the file's, then the
-  # argument's.
-  crate2nixConfigUserModules =
-    lib.optional (
-      crate2nixConfigFile != null
-      && (
-        builtins.pathExists crate2nixConfigFile
-        # A missing default file is fine, a passed one isn't.
-        || (
-          cargoNixArgs ? crate2nixConfigFile
-          && throw "crate2nix: crate2nixConfigFile ${toString crate2nixConfigFile} does not exist."
-        )
-      )
-    ) crate2nixConfigFile
-    ++ builtins.filter (module: module != { }) (lib.toList crate2nixConfig);
+    # The local crates are next to this file.
+    localCratesSrc = path: ./. + path;
 
-  # Whether there are such modules. Without, nothing is evaluated.
-  crate2nixConfigUsed = crate2nixConfigUserModules != [ ];
-
-  # The values of the options for settings of the whole build
-  # (`crate2nixConfigLib.argumentOptions`) without modules, and their
-  # defaults with modules: the arguments of this file that are options, and
-  # the defaults of the others.
-  crate2nixConfigArguments = {
-    inherit
-      rootFeatures
-      targetFeatures
-      extraTargetFlags
-      buildRustCrateForPkgs
-      defaultCrateOverrides
-      ;
-    # How the features of dependencies are unified between workspace
-    # members, see the `featureUnification` option.
-    featureUnification = "package";
     # Cargo's feature resolver version, read from Cargo.toml (`resolver`,
     # else implied by the edition).
     resolverVersion = "3";
-    cargoProfile = null;
-    cargoProfiles = { };
-    applyCargoProfiles = null;
-    cargoProfileDefaults = false;
-    dotCargoConfig = null;
-    # The local crates are next to this file.
-    localCratesSrc = path: ./. + path;
-    localCratesFileset = null;
-  };
 
-  # The modules, and the arguments as definitions: passed arguments beat
-  # the modules, the modules beat the defaults. nixpkgs' crate overrides of
-  # `pkgs`, which `callPackage` always passes, count as not passed. The
-  # deprecated `release` decides the profile if `cargoProfile` is null:
-  # passed, it beats the modules' `cargoProfile`.
-  crate2nixConfigModules = crate2nixConfigUserModules ++ [
-    (crate2nixConfigLib.argumentsModule {
-      values = crate2nixConfigArguments;
-      passed = builtins.mapAttrs (name: value: cargoNixArgs ? ${name}) crate2nixConfigArguments // {
-        cargoProfile = cargoNixArgs ? release;
-        defaultCrateOverrides =
-          cargoNixArgs ? defaultCrateOverrides
-          && !(crate2nixConfigLib.isNixpkgsDefaultCrateOverrides pkgs defaultCrateOverrides);
-      };
-    })
-  ];
-
-  # The evaluated modules for the package set of the target.
-  crate2nixConfigTargetEvaluation = crate2nixConfigLib.evaluate {
-    modules = crate2nixConfigModules;
-    inherit pkgs;
-  };
-
-  # The values of the arguments that are options: from the config, if there
-  # are modules.
-  crate2nixConfigArgumentValues =
-    if crate2nixConfigUsed then
-      crate2nixConfigLib.argumentValues crate2nixConfigTargetEvaluation.config
-    else
-      crate2nixConfigArguments;
-in
-let
-  inherit (crate2nixConfigArgumentValues)
-    rootFeatures
-    featureUnification
-    resolverVersion
-    cargoProfile
-    cargoProfiles
-    applyCargoProfiles
-    cargoProfileDefaults
-    targetFeatures
-    extraTargetFlags
-    dotCargoConfig
-    localCratesSrc
-    localCratesFileset
-    buildRustCrateForPkgs
-    defaultCrateOverrides
-    ;
-
-  # The functions of crate2nix's library for the data of this file
-  # (`internal`).
-  internalLibrary =
-    internal:
-    cargoNixLib.cargoNixInternal (
-      {
-        inherit
-          pkgs
-          fetchurl
-          lib
-          stdenv
-          buildRustCrateForPkgs
-          defaultCrateOverrides
-          strictDeprecation
-          rootFeatures
-          featureUnification
-          targetFeatures
-          extraTargetFlags
-          release
-          cargoProfile
-          cargoProfiles
-          applyCargoProfiles
-          cargoProfileDefaults
-          resolverVersion
-          localCratesFileset
-          dotCargoConfig
-          crate2nixConfigModules
-          crate2nixConfigUsed
-          crate2nixConfigTargetEvaluation
-          crate2nixConfigLib
-          ;
-        inherit (internal)
-          crates
-          workspaceMemberIds
-          profilesFromCargoToml
-          dotCargoConfigDirs
-          dotCargoConfigLib
-          ;
-        buildRustCrate = null;
-      }
-      # Only where it's used: a library without the argument (and without
-      # featureUnification = "metadata") still takes this file otherwise.
-      // lib.optionalAttrs (featureUnification == "metadata") {
-        inherit (internal) cargoMetadataFeatureOptions;
-      }
-    );
-in
-rec {
-  #
-  # "public" attributes that we attempt to keep stable with new versions of crate2nix.
-  #
-
-  # Refer your crate build derivation by name here.
-  # You can override the features with
-  # workspaceMembers."${crateName}".build.override { features = [ "default" "feature1" ... ]; }.
-  workspaceMembers = {
-    "answer" = rec {
-      packageId = "answer";
-      build = internal.buildRustCrateWithFeatures {
-        packageId = "answer";
-      };
-      # The test executables, not run. Overridable like `build`.
-      testBuildOnly = internal.buildRustCrateWithFeatures {
-        packageId = "answer";
-        buildTests = true;
-      };
-      # The checks that crate2nixConfig enables, e.g. `checks.tests`.
-      checks = internal.memberChecks packageId;
-      # Runs selected tests of `testBuildOnly`, e.g.
-      # `runTests { kinds = [ "integration" ]; targets = [ "api" ]; }`.
-      runTests = internal.memberRunTests packageId;
-      # Runs the tests of `testBuildOnly` in the crate's directory in your
-      # checkout, e.g. to update snapshots.
-      testRunner = internal.memberTestRunner packageId;
-
-      # Debug support which might change between releases.
-      # File a bug if you depend on any for non-debug work!
-      debug = internal.debugCrate { inherit packageId; };
+    # The workspace members, by name.
+    workspaceMembers = {
+      "answer" = "answer";
+      "app" = "app";
     };
-    "app" = rec {
-      packageId = "app";
-      build = internal.buildRustCrateWithFeatures {
-        packageId = "app";
-      };
-      # The test executables, not run. Overridable like `build`.
-      testBuildOnly = internal.buildRustCrateWithFeatures {
-        packageId = "app";
-        buildTests = true;
-      };
-      # The checks that crate2nixConfig enables, e.g. `checks.tests`.
-      checks = internal.memberChecks packageId;
-      # Runs selected tests of `testBuildOnly`, e.g.
-      # `runTests { kinds = [ "integration" ]; targets = [ "api" ]; }`.
-      runTests = internal.memberRunTests packageId;
-      # Runs the tests of `testBuildOnly` in the crate's directory in your
-      # checkout, e.g. to update snapshots.
-      testRunner = internal.memberTestRunner packageId;
-
-      # Debug support which might change between releases.
-      # File a bug if you depend on any for non-debug work!
-      debug = internal.debugCrate { inherit packageId; };
-    };
-  };
-
-  # The checks of all workspace members, for a flake's `checks`:
-  # `"<member>-<check>"`, e.g. `my_server-tests`. Which checks exist is
-  # decided by crate2nixConfig (`checks.<name>.enable`); none without it.
-  checks = internal.flatChecks workspaceMembers;
-
-  # The checks of all workspace members in one derivation that links them,
-  # e.g. `nix build -f Cargo.nix allWorkspaceMembersChecks`.
-  #
-  # `allWorkspaceMembersChecks.checks` are the same derivations as `checks`,
-  # by the same names, but all members share the derivations of the crates
-  # they have in common, also between the builds and the tests of a member
-  # (`internal.sharedMemberChecks`). That makes evaluating all checks much
-  # cheaper with featureUnification = "package", e.g. for `nix flake check`
-  # with `checks = cargoNix.allWorkspaceMembersChecks.checks;`, but
-  # evaluating any one of them evaluates the crate graphs of all members:
-  # to build a single check, `checks` is faster.
-  allWorkspaceMembersChecks =
-    let
-      checks = internal.sharedMemberChecks (builtins.mapAttrs (_: m: m.packageId) workspaceMembers);
-    in
-    pkgs.linkFarm "all-workspace-members-checks" checks // { inherit checks; };
-
-  # A derivation that joins the outputs of all workspace members together.
-  #
-  # `allWorkspaceMembers.members."${crateName}"` is the derivation of a single
-  # member, identical to workspaceMembers."${crateName}".build. All members
-  # share the derivations of the crates they have in common, which makes
-  # evaluating many members much cheaper than evaluating each `.build`:
-  #
-  # * With featureUnification = "workspace", all members' builds share one
-  #   lazily memoized crate table anyway (`internal.workspaceBuiltRustCrates`).
-  # * Otherwise `internal.builtRustCratesForRoots` resolves the features of
-  #   all members and instantiates each distinct crate once; evaluating any
-  #   one member then resolves the dependency graphs of all of them.
-  #
-  # Members use `rootFeatures`; there is no per-member `.override`.
-  allWorkspaceMembers =
-    let
-      members =
-        let
-          builtByPackageId =
-            if featureUnification != "package" then
-              internal.workspaceBuiltRustCrates.build.crates
-            else
-              internal.builtRustCratesForRoots {
-                packageIds = builtins.map (m: m.packageId) (builtins.attrValues workspaceMembers);
-                features = rootFeatures;
-                buildRustCrateForPkgsFunc = internal.buildRustCrateForPkgsWithOverrides defaultCrateOverrides;
-                runTests = false;
-              };
-        in
-        builtins.mapAttrs (_: m: builtByPackageId.${m.packageId}) workspaceMembers;
-    in
-    pkgs.symlinkJoin {
-      name = "all-workspace-members";
-      paths = builtins.attrValues members;
-      passthru = { inherit members; };
-    };
-
-  # The files of a local crate that are part of its source by default, as a
-  # `lib.fileset`. Takes the same argument as `localCratesFileset`, e.g. to
-  # extend it:
-  #
-  #   localCratesFileset = crate: lib.fileset.difference
-  #     (cargoNix.defaultLocalCratesFileset crate)
-  #     (lib.fileset.fileFilter (file: file.hasExt "md") crate.src);
-  inherit (internal) defaultLocalCratesFileset;
-
-  # The evaluated `crate2nixConfig`, for inspection, e.g.
-  # `nix eval -f Cargo.nix crate2nixConfig.crates --apply builtins.attrNames`.
-  crate2nixConfig = internal.crate2nixConfigResolved.config;
-
-  # The settings of `crate2nixConfig` for each crate, merged from the layers
-  # that apply to it, by `"<name>@<version>"` and variant (`normal`,
-  # `buildPlatform`, `tests`, `buildPlatformTests`), e.g.
-  # `nix eval -f Cargo.nix 'crate2nixConfigCrates."serde@1.0.228".normal'`.
-  crate2nixConfigCrates = internal.crate2nixConfigResolved.byCrate;
-
-  # The layers of `crate2nixConfig` (`allCrates`, `localCrates`,
-  # `dependencyCrates`, `crates.<key>`), each evaluated on its own: the
-  # settings as written, before merging them per crate.
-  crate2nixConfigLayers = internal.crate2nixConfigResolved.layers;
-
-  #
-  # "internal" ("private") attributes that may change in every new version of crate2nix.
-  #
-
-  internal = internalLibrary internal // rec {
-    # Build and dependency information for crates.
-    # Many of the fields are passed one-to-one to buildRustCrate.
-    #
-    # Noteworthy:
-    # * `dependencies`/`buildDependencies`: similar to the corresponding fields for buildRustCrate.
-    #   but with additional information which is used during dependency/feature resolution.
-    # * `resolvedDependencies`: the selected default features reported by cargo - only included for debugging.
-    # * `devDependencies` as of now not used by `buildRustCrate` but used to
-    #   inject test dependencies into the build (only for the root crate and
-    #   workspace members)
-
-    crates = {
-      "answer" = rec {
-        crateName = "answer";
-        version = "0.1.0";
-        edition = "2024";
-        localCrate = {
-          relativePath = "/crates/answer";
-          src = localCratesSrc "/crates/answer";
-        };
-        # The source with the default filter. With `localCratesFileset`, the
-        # crate is built from `internal.filesetLocalCrateSrc` instead.
-        src = lib.cleanSourceWith {
-          filter = internal.sourceFilter;
-          src = localCrate.src;
-        };
-        procMacro = true;
-
-      };
-      "app" = rec {
-        crateName = "app";
-        version = "0.1.0";
-        edition = "2024";
-        readme = "README.md";
-        crateBin = [
-          {
-            name = "app";
-            path = "src/main.rs";
-            requiredFeatures = [ ];
-          }
-        ];
-        localCrate = {
-          relativePath = "/crates/app";
-          src = localCratesSrc "/crates/app";
-        };
-        # The source with the default filter. With `localCratesFileset`, the
-        # crate is built from `internal.filesetLocalCrateSrc` instead.
-        src = lib.cleanSourceWith {
-          filter = internal.sourceFilter;
-          src = localCrate.src;
-        };
-        dependencies = [
-          {
-            name = "answer";
-            packageId = "answer";
-          }
-          {
-            name = "dep";
-            packageId = "dep";
-          }
-        ];
-
-      };
-      "dep" = rec {
-        crateName = "dep";
-        version = "0.1.0";
-        edition = "2024";
-        localCrate = {
-          relativePath = "/dep";
-          src = localCratesSrc "/dep";
-        };
-        # The source with the default filter. With `localCratesFileset`, the
-        # crate is built from `internal.filesetLocalCrateSrc` instead.
-        src = lib.cleanSourceWith {
-          filter = internal.sourceFilter;
-          src = localCrate.src;
-        };
-
-      };
-    };
-
-    # The package ids of the workspace members, whose features are unified
-    # with featureUnification = "workspace".
-    workspaceMemberIds = [
-      "answer"
-      "app"
-    ];
 
     # The feature options `cargo metadata` resolved the features of this file
     # with (`resolvedDefaultFeatures`), from the options of `crate2nix
@@ -492,8 +167,67 @@ rec {
       ../../../..
       ../../../../..
     ];
-    dotCargoConfigLib = cargoNixLib.dotCargoConfigLib { inherit lib; };
 
-    inherit crate2nixConfigLib;
+    # Build and dependency information for crates (`internal.crates`).
+    # Many of the fields are passed one-to-one to buildRustCrate.
+    #
+    # Noteworthy:
+    # * `dependencies`/`buildDependencies`: similar to the corresponding fields for buildRustCrate.
+    #   but with additional information which is used during dependency/feature resolution.
+    #   A dependency that is just a string is `{ name = <it>; packageId = <it>; }`.
+    # * `resolvedDependencies`: the selected default features reported by cargo - only included for debugging.
+    # * `devDependencies` as of now not used by `buildRustCrate` but used to
+    #   inject test dependencies into the build (only for the root crate and
+    #   workspace members)
+    crates = {
+      "answer" = rec {
+        crateName = "answer";
+        version = "0.1.0";
+        edition = "2024";
+        localCrate = "/crates/answer";
+        procMacro = true;
+
+      };
+      "app" = rec {
+        crateName = "app";
+        version = "0.1.0";
+        edition = "2024";
+        readme = "README.md";
+        crateBin = [
+          {
+            name = "app";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        localCrate = "/crates/app";
+        dependencies = [
+          "answer"
+          "dep"
+        ];
+
+      };
+      "dep" = rec {
+        crateName = "dep";
+        version = "0.1.0";
+        edition = "2024";
+        localCrate = "/dep";
+
+      };
+    };
   };
+in
+# The attributes of `cargoNix`, written out so that they can be listed
+# without calling the library (e.g. `callPackage` or `nix flake show` on a
+# file whose library is missing).
+{
+  inherit (cargoNix) workspaceMembers checks allWorkspaceMembersChecks;
+  inherit (cargoNix)
+    allWorkspaceMembers
+    defaultLocalCratesFileset
+    crate2nixConfig
+    crate2nixConfigCrates
+    crate2nixConfigLayers
+    internal
+    ;
 }
