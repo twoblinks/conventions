@@ -22,8 +22,9 @@
     llm-agents.inputs.nixpkgs.follows = "nixpkgs";
     llm-agents.inputs.flake-parts.follows = "flake-parts";
     # crate2nix's Nix library for the committed Cargo.nix (pkgs.cargoNixLib,
-    # pkgs.crate2nixConfigLib), and the dev shell's crate2nix. Its source
-    # only: consumers' locks get none of crate2nix's own inputs.
+    # pkgs.crate2nixConfigLib), and the crate2nix that writes it
+    # (packages.crate2nix, the dev shell's). Its source only: consumers'
+    # locks get none of crate2nix's own inputs.
     crate2nix.url = "git+https://github.com/nix-community/crate2nix?shallow=1";
     crate2nix.flake = false;
   };

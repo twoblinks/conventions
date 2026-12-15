@@ -272,7 +272,8 @@ A `Cargo.nix` of a current crate2nix takes `crate2nixConfig`, crate2nix's
 module for the settings of its crates (`crates.<name>.buildInputs`,
 `localCrates.env`, ...; crate2nix's docs, "crate2nixConfig"). Generate it
 with a `crate2nix-generate.json` next to `Cargo.toml`, with the crate2nix of
-the conventions flake's `crate2nix` input (its dev shell's `crate2nix`):
+the conventions flake's `crate2nix` input (its `packages.crate2nix`, the
+dev shell's `crate2nix`):
 
 ```json
 { "embedLib": false, "crate2nixLibDefault": false }
