@@ -71,7 +71,9 @@ let
   #
   # * "public" attributes that we attempt to keep stable with new versions of
   #   crate2nix: `rootCrate` (if there is a root crate), `workspaceMembers`,
-  #   `checks`, `allWorkspaceMembersChecks`, `allWorkspaceMembers`,
+  #   `checks`, `allWorkspaceMembersChecks`,
+  #   `allWorkspaceMembersTestBuildOnly`, `allWorkspaceMembers`,
+  #   `crateGraph`, `crateGraphJson`,
   #   `registries` (with alternative registries), `defaultLocalCratesFileset`,
   #   `crate2nixConfig`, `crate2nixConfigCrates`, `crate2nixConfigLayers`.
   # * `rootCrate` and each of `workspaceMembers.<name>` have: `packageId`,
@@ -184,6 +186,8 @@ let
         crateName = "answer";
         version = "0.1.0";
         edition = "2024";
+        hasLib = true;
+        sourceRoots = [ "src/lib.rs" ];
         localCrate = "/crates/answer";
         procMacro = true;
 
@@ -199,6 +203,11 @@ let
             path = "src/main.rs";
             requiredFeatures = [ ];
           }
+        ];
+        hasLib = false;
+        sourceRoots = [
+          "build.rs"
+          "src/main.rs"
         ];
         localCrate = "/crates/app";
         dependencies = [
@@ -221,9 +230,16 @@ in
 # without calling the library (e.g. `callPackage` or `nix flake show` on a
 # file whose library is missing).
 {
-  inherit (cargoNix) workspaceMembers checks allWorkspaceMembersChecks;
+  inherit (cargoNix)
+    workspaceMembers
+    checks
+    allWorkspaceMembersChecks
+    allWorkspaceMembersTestBuildOnly
+    ;
   inherit (cargoNix)
     allWorkspaceMembers
+    crateGraph
+    crateGraphJson
     defaultLocalCratesFileset
     crate2nixConfig
     crate2nixConfigCrates
