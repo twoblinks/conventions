@@ -83,8 +83,10 @@ Setting up a workspace: skill `rust-workspace`.
   build time).
 - Nix packages, where the repo ships binaries through its flake, use
   crate2nix: commit the generated `Cargo.nix` and regenerate it
-  (`crate2nix generate`) whenever `Cargo.lock` changes; the check
-  `cargo-nix` fails otherwise. Reason: one derivation per crate, so a
+  (`crate2nix generate`) whenever `Cargo.lock` changes or a member
+  gains, renames or loses a `tests/*.rs` or `src/bin/*.rs` file (a test
+  missing from `Cargo.nix` never runs); the check `cargo-nix` fails
+  otherwise. Reason: one derivation per crate, so a
   change rebuilds only the crates it touches. `pkgs.crate2nixWorkspace`
   (`overlays.rust`), or `flakeModules.rust` with it, gives the packages,
   a test check and a clippy check per member (`crate-<m>`,
