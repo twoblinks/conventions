@@ -101,6 +101,14 @@
             branchPrefix = null;
           };
           off = eval { } { enable = false; };
+          demoPlugin = pkgs.writeTextDir ".claude-plugin/plugin.json" (builtins.toJSON { name = "demo"; });
+          withPlugins = eval (onSettings // { plugins.demo = demoPlugin; }) { enable = false; };
+          # A name that is no kebab-case is refused when the settings are made.
+          badName = builtins.tryEval (
+            builtins.unsafeDiscardStringContext (
+              settingsOf (eval (onSettings // { plugins."../x" = demoPlugin; }) { enable = false; })
+            )
+          );
           # The installed file, from the activation script.
           settingsOf =
             config:
@@ -114,6 +122,7 @@
           shmGc = config.packages.sysv-shm-gc;
         in
         assert lib.hasInfix "managed-settings.d/50-conventions-sandbox.json" activation;
+        assert !badName.success;
         assert lib.hasInfix "rm -f" off.system.activationScripts.extraActivation.text;
         assert off.environment.systemPackages == null;
         assert off.launchd.daemons == null;
@@ -155,6 +164,17 @@
             jq -e '.hooks.PreToolUse[0].hooks[0].command | endswith("/bin/agent-hook")' "$s"
             # Not set: a managed Boolean would override every session's.
             jq -e '.sandbox | has("enabled") | not' "$s"
+
+            # Plugins: none by default; given ones from a directory
+            # marketplace in the store, turned on.
+            jq -e 'has("extraKnownMarketplaces") or has("enabledPlugins") | not' "$s"
+            p=${settingsOf withPlugins}
+            jq -e '.enabledPlugins == {"demo@conventions-managed": true}' "$p"
+            jq -e '.extraKnownMarketplaces["conventions-managed"].source.source == "directory"' "$p"
+            m=$(jq -er '.extraKnownMarketplaces["conventions-managed"].source.path' "$p")
+            jq -e '.name == "conventions-managed" and .plugins == [{"name": "demo", "source": "./demo"}]' \
+              "$m/.claude-plugin/marketplace.json"
+            jq -e '.name == "demo"' "$m/demo/.claude-plugin/plugin.json"
 
             j=${settingsOf withJj}
             jq -e '.sandbox.excludedCommands | index("jjx wt *") and index("jjx wr") and (index("jj workspace add") | not)' "$j"
