@@ -9,6 +9,7 @@
 # and with its `branchPrefix` CONVENTIONS_BRANCH_PREFIX for agents. A
 # daemon removes the shared memory that PostgreSQL leaves in the sandbox,
 # and SSL_CERT_FILE lets Go programs such as gh verify TLS in the sandbox.
+# Plugins given as folders are turned on for every session, from the store.
 # See docs/claude-sandbox.md.
 {
   config,
@@ -56,6 +57,45 @@ let
           "${d}/**"
         ]) protectedDirs
       );
+
+  # The plugins as one directory marketplace in the store. A plugin listed
+  # by a relative path there is read from that folder in place, so a new
+  # store path takes effect at the next session start. Read-only, unlike a
+  # plugin folder in a project directory: a sandboxed command could change
+  # that code, which Claude Code runs outside the sandbox.
+  marketplace = "conventions-managed";
+  # Each name is a folder, a relative source and part of an
+  # `enabledPlugins` key: kebab-case, as Claude Code names plugins.
+  plugins = lib.mapAttrs (
+    name: src:
+    lib.throwIfNot (builtins.match "[a-z0-9]+(-[a-z0-9]+)*" name != null)
+      "conventions.claudeSandbox.plugins.${name}: the name must be kebab-case, as in its plugin.json"
+      src
+  ) cfg.plugins;
+  marketplaceJson = pkgs.writeText "marketplace.json" (
+    builtins.toJSON {
+      name = marketplace;
+      owner.name = "conventions";
+      plugins = lib.mapAttrsToList (name: _: {
+        inherit name;
+        source = "./${name}";
+      }) plugins;
+    }
+  );
+  pluginDir = pkgs.runCommand "claude-plugins" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    mkdir -p $out/.claude-plugin
+    cp ${marketplaceJson} $out/.claude-plugin/marketplace.json
+    ${lib.concatStrings (
+      lib.mapAttrsToList (name: src: ''
+        cp -R ${lib.escapeShellArg "${src}"} "$out"/${lib.escapeShellArg name}
+        jq -e --arg n ${lib.escapeShellArg name} '.name == $n' \
+          "$out"/${lib.escapeShellArg "${name}/.claude-plugin/plugin.json"} >/dev/null || {
+          echo ${lib.escapeShellArg "claude-sandbox: plugins.${name}: no .claude-plugin/plugin.json, or its name is not ${name}"} >&2
+          exit 1
+        }
+      '') plugins
+    )}
+  '';
 
   # A command and its arguments; `excludedCommands` matches by pattern.
   withArgs = lib.concatMap (c: [
@@ -118,6 +158,15 @@ let
         ];
       }
     ];
+  }
+  // lib.optionalAttrs (cfg.plugins != { }) {
+    extraKnownMarketplaces.${marketplace}.source = {
+      source = "directory";
+      path = "${pluginDir}";
+    };
+    enabledPlugins = lib.mapAttrs' (
+      name: _: lib.nameValuePair "${name}@${marketplace}" true
+    ) cfg.plugins;
   };
   settingsFile = pkgs.writeText "claude-sandbox.json" (builtins.toJSON settings);
 
@@ -186,6 +235,16 @@ in
     excludedCommands = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       description = "Commands that run outside the sandbox, each with any arguments.";
+    };
+    plugins = lib.mkOption {
+      type = lib.types.attrsOf lib.types.path;
+      default = { };
+      example = lib.literalExpression "{ my-mod = ./my-mod; }";
+      description = ''
+        Claude Code plugins (mods too) turned on for every session and user,
+        each by the name in its `.claude-plugin/plugin.json`, copied to the
+        store. Managed settings: a person cannot turn one off.
+      '';
     };
     ops = {
       excludedCommands = lib.mkOption {
