@@ -42,8 +42,8 @@
 # crate2nix takes it as the `buildRustCrate` of the graph's `context`), and takes the
 # graph with the dev-dependencies from `internal.buildCrateInGraph` or
 # `internal.builtRustCratesWithFeatures` (crate2nix's private API, as
-# `cargoNixCurrent` does with `internal.crates`; check them after a
-# crate2nix upgrade).
+# `cargoNixCurrent` does with `internal.crates` and their `localCrate`,
+# `testTargets` and `crateBin`; check them after a crate2nix upgrade).
 #
 # `repository` remaps the source paths of every crate of the three graphs
 # (`file!()`, so panic locations, tracing's call sites and debug info).
@@ -665,8 +665,19 @@ let
       ) gitPackages
     );
 
-  # Cargo.nix lists the packages of Cargo.lock, by name and version: it was
-  # regenerated after the last change to the lock.
+  # Cargo.nix lists the packages of Cargo.lock, by name and version, and
+  # each member's tests and binaries that Cargo finds in its directory: it
+  # was regenerated after the last change to the lock and to the members'
+  # targets. A new `tests/*.rs` or `src/bin/*.rs` changes neither the lock
+  # nor a Cargo.toml, and without its target in Cargo.nix the test silently
+  # never runs. Cargo's discovery, from the member's directory
+  # (`localCrate.src`, after `localCratesSrc`): `tests/*.rs` and
+  # `tests/*/main.rs` unless `autotests = false`; `src/main.rs`,
+  # `src/bin/*.rs` and `src/bin/*/main.rs` unless `autobins = false`, as
+  # far as no declared target takes its name or path. Each must be the
+  # path of a target in Cargo.nix (`testTargets`, `crateBin`), and each
+  # such path a file; declared targets are left to crate2nix. Crates of an older Cargo.nix without `localCrate`
+  # are not compared.
   cargoNixCurrent =
     let
       key = p: "${p.name} ${p.version}";
@@ -680,11 +691,92 @@ let
       ) cargoNix.internal.crates;
       missing = lib.subtractLists generated locked;
       extra = lib.subtractLists locked generated;
+
+      entries = dir: if builtins.pathExists dir then builtins.readDir dir else { };
+      # Cargo's inferred targets under `dir`: `<prefix>/<name>.rs` and
+      # `<prefix>/<name>/main.rs`, each with its target name; not dotfiles.
+      discovered =
+        dir: prefix:
+        lib.concatLists (
+          lib.mapAttrsToList (
+            name: type:
+            if lib.hasPrefix "." name then
+              [ ]
+            else if type == "regular" && lib.hasSuffix ".rs" name then
+              [
+                {
+                  name = lib.removeSuffix ".rs" name;
+                  path = "${prefix}/${name}";
+                }
+              ]
+            else if type == "directory" && builtins.pathExists (dir + "/${name}/main.rs") then
+              [
+                {
+                  inherit name;
+                  path = "${prefix}/${name}/main.rs";
+                }
+              ]
+            else
+              [ ]
+          ) (entries dir)
+        );
+      targetProblems =
+        name: crate:
+        let
+          dir = crate.localCrate.src;
+          manifest = lib.importTOML (dir + "/Cargo.toml");
+          package = manifest.package or { };
+          paths = targets: map (t: t.path) targets;
+          # Cargo infers a target only where no declared one (`[[test]]`,
+          # `[[bin]]`) has its name or path, and not at all for a kind that
+          # declares one in edition 2015. A declared one is crate2nix's to
+          # list (`test = false` ones it leaves out of testTargets).
+          inferred =
+            declared: auto: found:
+            let
+              names = map (t: t.name or null) declared;
+              declaredPaths = map (t: t.path or null) declared;
+            in
+            if !auto || ((crate.edition or "2015") == "2015" && declared != [ ]) then
+              [ ]
+            else
+              map (t: t.path) (lib.filter (t: !lib.elem t.name names && !lib.elem t.path declaredPaths) found);
+          compare =
+            kind: found: listed:
+            let
+              notListed = lib.subtractLists listed found;
+              gone = lib.filter (path: !builtins.pathExists (dir + "/${path}")) listed;
+            in
+            lib.optional (notListed != [ ]) "  ${name}: ${kind} not in Cargo.nix: ${toString notListed}"
+            ++ lib.optional (gone != [ ]) "  ${name}: ${kind} in Cargo.nix without its file: ${toString gone}";
+        in
+        compare "tests" (inferred (manifest.test or [ ]) (package.autotests or true) (
+          discovered (dir + "/tests") "tests"
+        )) (paths (crate.testTargets or [ ]))
+        ++ compare "binaries" (inferred (manifest.bin or [ ]) (package.autobins or true) (
+          lib.optional (builtins.pathExists (dir + "/src/main.rs")) {
+            name = package.name or name;
+            path = "src/main.rs";
+          }
+          ++ discovered (dir + "/src/bin") "src/bin"
+        )) (paths (crate.crateBin or [ ]));
+      targets = lib.concatLists (
+        lib.mapAttrsToList (
+          name: m:
+          let
+            crate = cargoNix.internal.crates.${m.packageId} or { };
+          in
+          lib.optionals (crate ? localCrate.src) (targetProblems name crate)
+        ) workspaceMembers
+      );
     in
     assert lib.assertMsg (missing == [ ] && extra == [ ]) ''
       Cargo.nix does not match Cargo.lock; run `crate2nix generate` in the workspace (${toString root}).
         only in Cargo.lock: ${toString missing}
         only in Cargo.nix: ${toString extra}'';
+    assert lib.assertMsg (targets == [ ]) ''
+      Cargo.nix does not list the members' targets as Cargo finds them; run `crate2nix generate` in the workspace (${toString root}).
+      ${lib.concatStringsSep "\n" targets}'';
     pkgs.runCommand "cargo-nix" { } "touch $out";
 
   # The workspace's `[profile.release]` (`releaseProfile`, from Cargo.toml)

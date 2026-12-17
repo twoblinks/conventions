@@ -641,6 +641,23 @@ in
           lockFile = staleLock;
         }).cargoNixCurrent.drvPath
       );
+      # Whether cargoNixCurrent evaluates with a member read from another
+      # member's directory: `shout` from hello's, which has a binary
+      # (src/main.rs) that shout's entry in Cargo.nix lacks (as after adding
+      # a test), or `hello` from shout's, which lacks the file of hello's
+      # binary. Both must fail; the fixture as it is passes (`cargo-nix` below).
+      targetsCurrent =
+        from: to:
+        (builtins.tryEval
+          (rustPkgs.crate2nixWorkspace {
+            root = ../checks/rust-workspace;
+            crate2nixConfig = {
+              localCratesSrc = path: ../checks/rust-workspace + (if path == from then to else path);
+            };
+          }).cargoNixCurrent.drvPath
+        ).success;
+      staleTargets = targetsCurrent "/crates/shout" "/crates/hello";
+      goneTarget = targetsCurrent "/crates/hello" "/crates/shout";
       # ../checks/rust-profiles with Cargo's profiles: `app` (a binary with
       # a build script), the proc macro `answer` and the dependency `dep`.
       # On without `applyCargoProfiles`: its Cargo.toml has a
@@ -954,7 +971,8 @@ in
       # outside the workspace is the package's derivation in every graph
       # (a member compiles again with the test flags; a registry dependency
       # differs where the dev-dependencies change its features, as with
-      # cargo); a stale lock fails cargo-nix. The fixture's test and clippy
+      # cargo); a stale lock fails cargo-nix, and so does a member's target
+      # that Cargo.nix lacks. The fixture's test and clippy
       # are built and run too.
       checks.rust-crate2nix =
         assert lib.assertMsg (
@@ -1049,6 +1067,12 @@ in
         assert lib.assertMsg (
           !staleCargoNix.success
         ) "crate2nixWorkspace: cargoNixCurrent accepts a stale lock";
+        assert lib.assertMsg (
+          !staleTargets
+        ) "crate2nixWorkspace: cargoNixCurrent accepts a Cargo.nix without a member's target";
+        assert lib.assertMsg (
+          !goneTarget
+        ) "crate2nixWorkspace: cargoNixCurrent accepts a target whose file is gone";
         pkgs.linkFarm "rust-crate2nix" (
           {
             cargo-nix = fixture.cargoNixCurrent;
