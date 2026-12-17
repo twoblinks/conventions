@@ -121,7 +121,7 @@ in
                 lib.types.enum [
                   "lib"
                   "bins"
-                  "tests"
+                  "integration"
                   "doc"
                 ]
               )

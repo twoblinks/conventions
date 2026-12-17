@@ -507,7 +507,7 @@ let
   members = lib.mapAttrs (_: m: m.build) workspaceMembers;
 
   # A member's tests. `kinds` is crate2nix's `runTests`: true for all
-  # kinds, or a list of "lib", "bins", "tests" and "doc". With crate2nix's
+  # kinds, or a list of "lib", "bins", "integration" and "doc". With crate2nix's
   # buildRustCrate, a list compiles and runs only those kinds, as cargo
   # does: `[ "lib" ]` neither the library as an rlib nor the binaries.
   test =
