@@ -375,7 +375,7 @@ let
   # priority 1050: it beats the fallbacks, and a module's `lib.mkDefault`
   # beats it.
   conventionsModule =
-    { config, ... }:
+    { config, options, ... }:
     let
       fallback = lib.mkOverride 1100;
       passed = lib.mkOverride 1050;
@@ -390,6 +390,10 @@ let
       # turns the profiles on; nothing while they are off.
       cargoProfileDefaults = fallback true;
       cargoProfile = fallback "release";
+      # Share dependencies with the regular build for tests and clippy.
+      # null follows cargoProfile even when the base config selects "test".
+      # Older embedded crate2nix libraries lack this option.
+      testCargoProfile = lib.mkIf (options ? testCargoProfile) (fallback null);
       # The workspace's own .cargo/config.toml (or the legacy
       # .cargo/config, which cargo prefers), not those of the directories
       # above it up to the repository's root, which the base config's
