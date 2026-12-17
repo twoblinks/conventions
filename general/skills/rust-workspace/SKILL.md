@@ -34,7 +34,8 @@ and `rust-toolchain`. With a committed `Cargo.nix` (crate2nix), each member
 is a package and gets the checks `crate-<name>` (its build),
 `crate-<name>-test` (its tests; programs via `testInputs` and
 `crateTestInputs.<name>`) and `crate-<name>-clippy`, and `cargo-nix` fails
-when `Cargo.nix` lags behind `Cargo.lock`. The members' builds share their
+when `Cargo.nix` lags behind `Cargo.lock` or the members' `tests/*.rs` and
+`src/bin/*.rs` files. The members' builds share their
 dependencies, whose features are resolved for all members together, as
 `cargo build` at the workspace root does (skill `rust-build`, "Features"). Advisories
 need the network; CI checks them separately.
