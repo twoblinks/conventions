@@ -296,9 +296,13 @@ values passed to it at 1050. Modules of the workspace (`crate2nixConfig`,
 a `crate2nix-config.nix` next to `Cargo.nix`) override both, also with
 `lib.mkDefault` (1000). `defaultCrateOverrides` stays an argument, which
 no module can change. A setting the module has is better there than in
-`crateOverrides`; nixpkgs' overrides of `-sys` crates apply after the
-module and replace its lists, so additions to them stay in
-`crateOverrides`. `crate2nixConfig` reaches crate2nixWorkspace only, not
+`crateOverrides`. nixpkgs' overrides of `-sys` crates apply after the
+module: the module's `buildInputs`, `nativeBuildInputs`, `extraRustcOpts`
+(not a proc macro's, which stays an attribute) and
+`extraRustcOptsForBuildRs` reach buildRustCrate as arguments and add to
+the override's, but an attribute the override sets itself (a hook such as
+`preConfigure`, a variable, `patches`) replaces the module's.
+`crate2nixConfig` reaches crate2nixWorkspace only, not
 `crate2nixMembers`. The base config, which a `crate2nix-config.nix` next to
 `Cargo.toml` chooses (`baseConfig = lib.mkDefault "0.16-workspace";`), applies where
 crate2nixWorkspace sets nothing: with "0.16-workspace", the workspace's
