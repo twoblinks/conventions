@@ -1048,9 +1048,10 @@ in
           && lastOptLevel (depOf "fetched" helloTest.testCrate) == "3"
         ) "crate2nixWorkspace: the member's test build is not at opt-level 1, or a dependency is";
         assert lib.assertMsg (
-          has "rust_hello-0.1.0-test" helloTest
-          && helloTest.buildInputs == [ pkgs.hello ]
-          && helloTest.GREETING == "hi"
+          lib.hasInfix "rust_hello-0.1.0-test" helloTest.checkPhase
+          && lib.elem pkgs.hello helloTest.nativeBuildInputs
+          && lib.hasInfix "GREETING" helloTest.checkPhase
+          && helloTest.testCrate.drvPath == (fixture.test "hello" { }).testCrate.drvPath
         ) "crate2nixWorkspace: the test run has the wrong inputs";
         assert lib.assertMsg (
           has "TEST_KINDS_BUILD_LIB" helloLibTest.testCrate && !has "TEST_KINDS_BUILD_LIB" helloTest.testCrate
@@ -1079,6 +1080,12 @@ in
           {
             cargo-nix = fixture.cargoNixCurrent;
             test = fixture.test "hello" { };
+            test-with-inputs = helloTest.overrideAttrs {
+              preCheck = ''
+                test "$GREETING" = hi
+                command -v hello
+              '';
+            };
             test-lib = helloLibTest;
           }
           // {

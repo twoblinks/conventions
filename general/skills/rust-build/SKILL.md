@@ -244,18 +244,19 @@ applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads 
 |---|---|
 | `members` | `{ <member> = package; }` (what `crate2nixMembers` returns). |
 | `binary { package; pname ? package; }` | The member's package, the same derivation as in `members`, with `meta.mainProgram` merged in; a variant made with `override` or `overrideAttrs` keeps the name. |
-| `test <member> { inputs ? [ ]; env ? { }; kinds ? true; }` | The member's unit and integration tests, compiled at `-C opt-level=1` and run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. `kinds` is crate2nix's `runTests`: `true` for all, or a list of `lib`, `bins`, `tests` (integration tests) and `doc`; `[ "lib" ]` compiles the library's test executable alone, neither the library as an rlib nor the binaries, as `cargo test --lib`. |
-| `clippy <member>` | The member's lib, bins and tests compiled with clippy-driver, the `[workspace.lints]` of `Cargo.toml` (`lints`) and `-D warnings`, at `-C opt-level=0` (lints run before code generation, and nothing runs the output). |
+| `test <member> { inputs ? [ ]; env ? { }; kinds ? true; }` | The member's unit and integration tests, compiled at `-C opt-level=1` and run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. `kinds` is crate2nix's `runTests`: `true` for all, or a list of `lib`, `bins`, `integration` (integration tests) and `doc`; `[ "lib" ]` compiles the library's test executable alone, neither the library as an rlib nor the binaries, as `cargo test --lib`. |
+| `clippy <member>` | crate2nix's `clippy` and `clippyTests` checks together. They check regular and test targets with the member's Cargo lints, `-D warnings` and `-C opt-level=0`, emitting metadata only. |
 | `cargoNixCurrent` | Fails when `Cargo.nix` does not list the packages of `Cargo.lock`, by name and version, or a member's tests and binaries as Cargo infers them in its directory (`tests/*.rs`, `tests/*/main.rs`, `src/main.rs`, `src/bin/*.rs`, `src/bin/*/main.rs`; not with `autotests`/`autobins` off, nor where a declared target takes the name or path), or lists a target whose file is gone: crate2nix builds only the tests `Cargo.nix` lists. |
 | `cargoProfileStandard` | Fails when the release profile of `Cargo.toml` or `Cargo.nix` is not the standard, or `Cargo.nix` is stale ("Release profile" below). |
 | `checks { testInputs ? { }; testKinds ? { }; tests ? true; clippy ? true; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member, `cargo-nix` and, when the release profile applies, `cargo-profile`. `testInputs.<m>` and `testKinds.<m>` are `test`'s `inputs` and `kinds`. |
 | `lint { src; sourceRoot ? null; withClippy ? false; }` | `checks/rust-lint.nix`: rustfmt, cargo deny and, with `withClippy`, clippy with cargo; `pkgs.rustLintToolchain`. It vendors git dependencies with the hashes of crate2nix's `crate-hashes.json`. |
 
-Tests and clippy build the members with the packages' release settings
-plus `-C debug-assertions=on -C overflow-checks=on`, what `cargo test`'s
-dev profile checks; the tests at `-C opt-level=1` instead of the
-profile's (much faster to compile than 3), clippy at 0. Dependencies keep
-the packages' opt-level and share their builds. crate2nix compiles the
+Tests follow the build profile (`testCargoProfile = null`). In the test
+graph, `localCrates.test.build` sets opt-level 1, debug assertions and
+overflow checks for workspace members. External dependencies keep their
+release settings and share derivations wherever features and dependencies
+match. Clippy uses opt-level 0 for the targets it checks, with the same
+assertions. crate2nix compiles the
 tests with `CARGO_MANIFEST_DIR` set to the tested crate's source in the store
 (crate2nixConfig's `test.manifestDirInStore`, on by default for local
 crates): a test that reads a fixture through
@@ -299,9 +300,12 @@ crate2nixWorkspace sets nothing: with "0.16-workspace", the workspace's
 own crates compile with the lints of their Cargo.toml
 (`localCrates.lints = "cargo"`), capped at "warn"
 (`localCrates.capLints`), so their warnings show in the build log and no
-lint fails the build; and each member gets crate2nix's `tests` check
-(`localCrates.checks.tests.enable`), which crate2nixWorkspace does not
-use: its `crate-<m>-test` runs the tests. crate2nixWorkspace applies the workspace's own
+lint fails the build. An explicit `lints` table replaces the Cargo lint
+default. The default test uses the member's `checks.tests`. With inputs or
+environment variables, `runTests` passes them to the tests and setup hooks.
+Selecting kinds uses `build.override { runTests = kinds; }` so unselected
+targets need not compile. This path runs in the build phase, without the
+check phase hooks. crate2nixWorkspace applies the workspace's own
 `.cargo/config.toml` (its rustflags and `[env]`, and its `[profile.*]`
 when the profiles are on), not those of the directories above it nor
 `$CARGO_HOME`'s.
@@ -382,20 +386,18 @@ different features builds twice, and so does every crate above it.
 
 - The packages of all members share one feature set, so one derivation
   of each dependency.
-- The test and clippy graphs share a second one: the packages' features
+- The test and `clippyTests` graphs share a second one: the packages' features
   plus those that the dev-dependencies of all members enable. Those reach
   the packages only where a normal dependency enables them too (`tokio`'s
   `test-util`, which a dev-dependency enables, stays in the tests unless
   a normal dependency also enables it). A dependency whose features, and
   whose dependencies' features, the dev-dependencies do not change is the
   package's derivation.
-- Evaluation instantiates the crates of the tests once for all members,
-  not once per member: the tests of every member build on one shared
-  graph of crate derivations, and each member's clippy derivation is
-  that member added to it (crate2nix's
-  `internal.workspaceBuiltRustCrates` and `internal.buildCrateInGraph`).
-  With "package", or a Cargo.nix without those functions, each member's
-  tests and clippy evaluate a graph of their own.
+- crate2nix supplies the member checks. `clippy` uses the package graph
+  and `clippyTests` uses the test graph with dev-dependencies. Both checks
+  are required for `crate-<member>-clippy`. Only workspaces with
+  `testCrateOverrides` need a separate Cargo.nix import for those checks
+  and the tests.
 - Every member's binary is compiled against the union of what the
   members enable. Features that change behaviour, not only add code,
   then reach members that did not ask for them: two rustls crypto

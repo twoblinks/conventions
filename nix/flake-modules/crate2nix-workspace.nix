@@ -11,7 +11,7 @@
 # `featureUnification = "workspace"` (the default where Cargo.nix has the
 # setting) resolves the features of the dependencies for all members
 # together, as `cargo build` at the workspace root does: the members'
-# packages share one derivation of each dependency. The test and clippy
+# packages share one derivation of each dependency. The test and clippyTests
 # graphs share a second feature set, which adds the features that the
 # members' dev-dependencies enable; a dependency whose features, and whose
 # dependencies' features, they do not change is the package's derivation,
@@ -24,7 +24,7 @@
 # clippy-driver. The regular Clippy check uses the package graph, and
 # clippyTests uses the test graph with dev-dependencies. Both emit metadata.
 #
-# `repository` remaps the source paths of every crate of the three graphs
+# `repository` remaps the source paths of every crate of both graphs
 # (`file!()`, so panic locations, tracing's call sites and debug info).
 # buildRustCrate compiles with paths relative to the crate (`src/main.rs`),
 # which its own `--remap-path-prefix` of the build directory does not
@@ -73,9 +73,9 @@
   # Merged over `crateOverrides` for the test and clippy graphs only, e.g. a
   # member's `src` with the README a test reads.
   testCrateOverrides ? { },
-  # The `[workspace.lints]` table of Cargo.toml, as flags of the clippy
-  # derivations (buildRustCrate's `lints`).
-  lints ? (lib.importTOML (root + "/Cargo.toml")).workspace.lints or { },
+  # Explicit lint table for workspaces whose manifest is elsewhere.
+  # By default crate2nix reads each member's resolved Cargo lints.
+  lints ? null,
   # The lock the lint vendors and `cargoNixCurrent` compares with Cargo.nix.
   lockFile ? root + "/Cargo.lock",
   # The `[profile.release]` table of Cargo.toml, which the check
@@ -105,7 +105,7 @@
   # How crate2nix resolves the features of the dependencies (crate2nix's
   # `featureUnification`): "workspace", for all members together, so that
   # their packages share one derivation of each dependency, and their
-  # tests and clippy a second one; "package", for each member on its own.
+  # tests and clippyTests a second one; "package", for each member on its own.
   # null: "workspace" where Cargo.nix has the setting (an option of
   # `crate2nixConfig`, or an argument of a Cargo.nix of crate2nix before
   # nix-community/crate2nix#631), "package" for one that has neither
@@ -392,18 +392,21 @@ let
           lib.optionalAttrs (workspaceMembers ? ${crate.crateName}) {
             extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ testFlags ++ [ "-C opt-level=1" ];
           };
+        lints = fallback (
+          if lints == null then
+            "cargo"
+          else
+            builtins.intersectAttrs {
+              rust = null;
+              clippy = null;
+            } lints
+        );
         checks.tests.enable = fallback true;
         checks.clippy = {
           enable = fallback true;
           tests = fallback true;
           args = lib.mkAfter (
-            cargoNix.internal.lintsToRustcFlags (
-              builtins.intersectAttrs {
-                rust = null;
-                clippy = null;
-              } lints
-            )
-            ++ testFlags
+            testFlags
             ++ [
               "-D warnings"
               "-C opt-level=0"
@@ -506,29 +509,34 @@ let
     }:
     let
       m = testMembers.${name};
-      # runTests on a member selects what runs, whereas build.override
-      # also limits what gets compiled. Keep that for explicit kinds.
-      run =
-        if kinds == true && inputs == [ ] && m.checks ? tests then
-          m.checks.tests
-        else
-          (m.build.override {
-            runTests = kinds;
-            testInputs = inputs;
-          }).test;
+      # A member's runTests selects what runs. build.override also
+      # limits compilation to the requested kinds and their dependencies.
+      selected =
+        (m.build.override {
+          runTests = kinds;
+          testInputs = inputs;
+        }).test;
     in
-    if env == { } then
-      run
+    if kinds != true || !(m ? runTests) then
+      if env == { } then
+        selected
+      else
+        selected.overrideAttrs (old: {
+          env = (old.env or { }) // env;
+        })
+    else if inputs == [ ] && env == { } && m ? checks.tests && !(m ? checks.testTargets) then
+      m.checks.tests
     else
-      run.overrideAttrs (old: {
-        env = (old.env or { }) // env;
-      });
+      m.runTests { inherit inputs env; };
 
   clippyMember =
     name:
     let
-      inherit (testMembers.${name}.checks) clippy clippyTests;
+      m = testMembers.${name};
+      inherit (m.checks) clippy clippyTests;
     in
+    assert lib.assertMsg (m ? checks.clippy && m ? checks.clippyTests)
+      "crate2nixWorkspace: ${name} needs checks.clippy.enable and checks.clippy.tests. Check its crate2nixConfig or regenerate Cargo.nix with a current crate2nix.";
     pkgs.linkFarm "clippy-${name}" { inherit clippy clippyTests; } // { inherit clippy clippyTests; };
 
   # The hashes of the git dependencies, for vendoring them (`lint`): from
