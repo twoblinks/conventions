@@ -481,7 +481,7 @@ in
       };
       repositoryFixture = rustPkgs.crate2nixWorkspace repositoryArgs;
       copied = dir: pkgs.runCommand "copied-source" { } "cp -r ${dir} $out";
-      repositoryClippy = repositoryFixture.clippy "hello";
+      repositoryClippy = (repositoryFixture.clippy "hello").clippyTests;
       nullRepository = rustPkgs.crate2nixWorkspace {
         root = ../checks/rust-workspace;
         repository = null;
@@ -544,7 +544,7 @@ in
       # The `rust` a crate builds with, when timed.
       timedRust =
         drv: lib.findFirst (p: lib.hasSuffix "-timed" (p.name or "")) null (drv.nativeBuildInputs or [ ]);
-      helloClippy = fixture.clippy "hello";
+      helloClippy = (fixture.clippy "hello").clippyTests;
       # rustc-timed.rs compiled with the workspace lints (`-D warnings`),
       # metadata only. conventions' own Cargo.toml, the same as the
       # rust-workspace template's: the .envrc files already watch it.
@@ -1003,7 +1003,7 @@ in
               "weak"
             ]
             &&
-              cargoFeaturesOfR (unification.clippy "two") == [
+              cargoFeaturesOfR (unification.clippy "two").clippyTests == [
                 "other"
                 "plain"
                 "weak"
@@ -1016,7 +1016,9 @@ in
           )
           "crate2nixWorkspace: crate2nix's shared sets miss cargo's weak-feature unification, or enable `r`'s own feature `x` for its dependency `x`";
         assert lib.assertMsg (
-          helloClippy.name == "rust_hello-0.1.0-clippy"
+          helloClippy.name == "rust_hello-0.1.0-test-clippy"
+          && has "--emit=metadata" helloClippy
+          && has "--emit=metadata" (fixture.clippy "hello").clippy
           && has ''RUSTC_DRIVER="clippy-driver"'' helloClippy
           && has "CAP_LINTS RUSTC_DRIVER" helloClippy
           && has "\\tbuild_bin_test \"%s\"" helloClippy
@@ -1046,9 +1048,10 @@ in
           && lastOptLevel (depOf "fetched" helloTest.testCrate) == "3"
         ) "crate2nixWorkspace: the member's test build is not at opt-level 1, or a dependency is";
         assert lib.assertMsg (
-          has "rust_hello-0.1.0-test" helloTest
-          && helloTest.buildInputs == [ pkgs.hello ]
-          && helloTest.GREETING == "hi"
+          lib.hasInfix "rust_hello-0.1.0-test" helloTest.checkPhase
+          && lib.elem pkgs.hello helloTest.nativeBuildInputs
+          && lib.hasInfix "GREETING" helloTest.checkPhase
+          && helloTest.testCrate.drvPath == (fixture.test "hello" { }).testCrate.drvPath
         ) "crate2nixWorkspace: the test run has the wrong inputs";
         assert lib.assertMsg (
           has "TEST_KINDS_BUILD_LIB" helloLibTest.testCrate && !has "TEST_KINDS_BUILD_LIB" helloTest.testCrate
@@ -1077,10 +1080,16 @@ in
           {
             cargo-nix = fixture.cargoNixCurrent;
             test = fixture.test "hello" { };
+            test-with-inputs = helloTest.overrideAttrs {
+              preCheck = ''
+                test "$GREETING" = hi
+                command -v hello
+              '';
+            };
             test-lib = helloLibTest;
           }
           // {
-            clippy = helloClippy;
+            clippy = fixture.clippy "hello";
           }
         );
 
@@ -1242,7 +1251,9 @@ in
         # clippy's opt-levels still come last.
         assert lib.assertMsg (
           lastOptLevel (profiles.test "app" { }).testCrate == "1"
-          && lastOptLevel (profiles.clippy "app") == "0"
+          && lastOptLevel (profiles.clippy "app").clippyTests == "0"
+          && lastOptLevel (profiles.clippy "app").clippy == "0"
+          && (depOf "dep" (profiles.test "app" { }).testCrate).drvPath == (depOf "dep" profilesApp).drvPath
         ) "crate2nixWorkspace: with the profile, the test build is not at opt-level 1 or clippy not at 0";
         assert lib.assertMsg (
           membersDefault.app.drvPath == profilesApp.drvPath
