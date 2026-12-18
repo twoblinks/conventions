@@ -53,8 +53,9 @@
 # one Cargo.nix was generated with, and fails when Cargo.nix was generated
 # from another `[profile.release]`. Build scripts and proc macros get the
 # profile's settings too, opt-level 3: crate2nix does not apply cargo's
-# implicit `build-override` defaults (opt-level 0 for them). Tests and
-# clippy append their flags after the profile's, so theirs win.
+# implicit `build-override` defaults (opt-level 0 for them). The members'
+# tests build with the profile `ci-test` (`conventionsModule`); clippy
+# appends its flags after the profile's, so they win.
 #
 # A Cargo.nix that takes `crate2nixConfig` gets the settings above as a
 # module (`conventionsModule`) and the workspace's modules
@@ -379,19 +380,43 @@ let
       # turns the profiles on; nothing while they are off.
       cargoProfileDefaults = fallback true;
       cargoProfile = fallback "release";
-      # Share dependencies with the regular build for tests and clippy.
-      # null follows cargoProfile even when the base config selects "test".
-      # Older embedded crate2nix libraries lack this option.
-      testCargoProfile = lib.mkIf (options ? testCargoProfile) (fallback null);
+      # The tests build with `ci-test` (below) where the profiles apply,
+      # else with the packages' settings (null: cargoProfile's), not the
+      # base config's "test", which would rebuild every dependency at
+      # opt-level 0. A profile while they are off would turn them on for
+      # the tests alone and change every dependency's derivation.
+      testCargoProfile = lib.mkIf (options ? testCargoProfile) (
+        fallback (if config.applyCargoProfiles == true then ciTestProfile else null)
+      );
+      # The packages' profile (`cargoProfile`, release by default), with
+      # what `cargo test`'s dev profile checks and opt-level 1 (a large
+      # test harness compiles much faster than at 3) for each member alone
+      # (`package.<member>`): the dependencies, path dependencies outside
+      # the workspace included, and the build scripts and proc macros keep
+      # the packages' settings, so the tests share their derivations with
+      # the packages (sts' check `crate2nix-test-shares-dependencies`).
+      # Not `package."*"` with release's values restored: it would have to
+      # repeat each of them (release's overflow-checks is on) and comes
+      # after `build-override`. A workspace's module changes any of it.
+      cargoProfiles = lib.mkIf (config.applyCargoProfiles == true) {
+        ${ciTestProfile} = {
+          inherits = fallback (if config.cargoProfile == null then "release" else config.cargoProfile);
+          package = lib.genAttrs memberNames (_: {
+            opt-level = fallback 1;
+            debug-assertions = fallback true;
+            overflow-checks = fallback true;
+          });
+        };
+      };
       localCrates = {
-        # A local path dependency outside the workspace shares the package
-        # build too. Limit the flags to members, after the profile's flags.
-        # A profile alone would miss workspaces with applyCargoProfiles off.
-        test.build.overrideBuildRustCrateArgs =
+        # Without the profiles: the same flags for the members only, after
+        # buildRustCrate's.
+        test.build.overrideBuildRustCrateArgs = lib.mkIf (config.applyCargoProfiles != true) (
           crate:
           lib.optionalAttrs (workspaceMembers ? ${crate.crateName}) {
             extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ testFlags ++ [ "-C opt-level=1" ];
-          };
+          }
+        );
         lints = fallback (
           if lints == null then
             "cargo"
@@ -478,9 +503,12 @@ let
     workspaceMembers.${name}
       or (throw "crate2nixWorkspace: no workspace member ${name}; members: ${toString memberNames}");
 
-  # Tests build with the release settings of the packages, plus what
-  # `cargo test`'s dev profile checks (after a profile's flags, so they
-  # win).
+  # The profile of the members' tests where the profiles apply
+  # (`conventionsModule`).
+  ciTestProfile = "ci-test";
+  # Without the profiles, the members' tests build with the packages'
+  # settings plus what `cargo test`'s dev profile checks; clippy adds them
+  # too.
   testFlags = [
     "-C debug-assertions=on"
     "-C overflow-checks=on"
