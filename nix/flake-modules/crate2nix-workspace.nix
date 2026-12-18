@@ -388,23 +388,23 @@ let
       testCargoProfile = lib.mkIf (options ? testCargoProfile) (
         fallback (if config.applyCargoProfiles == true then ciTestProfile else null)
       );
-      # The release profile, with what `cargo test`'s dev profile checks
-      # and opt-level 1 (a large test harness compiles much faster than at
-      # 3) for each member alone (`package.<member>`): the dependencies,
-      # path dependencies outside the workspace included, and the build
-      # scripts and proc macros keep release's settings, so the tests
-      # share their derivations with the packages (the check
-      # `crate2nix-test-shares-dependencies` of rust-overlay.nix). Not
-      # `package."*"` with release's values restored: it would have to
+      # The packages' profile (`cargoProfile`, release by default), with
+      # what `cargo test`'s dev profile checks and opt-level 1 (a large
+      # test harness compiles much faster than at 3) for each member alone
+      # (`package.<member>`): the dependencies, path dependencies outside
+      # the workspace included, and the build scripts and proc macros keep
+      # the packages' settings, so the tests share their derivations with
+      # the packages (sts' check `crate2nix-test-shares-dependencies`).
+      # Not `package."*"` with release's values restored: it would have to
       # repeat each of them (release's overflow-checks is on) and comes
-      # after `build-override`.
+      # after `build-override`. A workspace's module changes any of it.
       cargoProfiles = lib.mkIf (config.applyCargoProfiles == true) {
         ${ciTestProfile} = {
-          inherits = "release";
+          inherits = fallback (if config.cargoProfile == null then "release" else config.cargoProfile);
           package = lib.genAttrs memberNames (_: {
-            opt-level = 1;
-            debug-assertions = true;
-            overflow-checks = true;
+            opt-level = fallback 1;
+            debug-assertions = fallback true;
+            overflow-checks = fallback true;
           });
         };
       };

@@ -252,7 +252,8 @@ applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads 
 | `lint { src; sourceRoot ? null; withClippy ? false; }` | `checks/rust-lint.nix`: rustfmt, cargo deny and, with `withClippy`, clippy with cargo; `pkgs.rustLintToolchain`. It vendors git dependencies with the hashes of crate2nix's `crate-hashes.json`. |
 
 Where the release profile applies, the tests build with the profile
-`ci-test` (crate2nix's `testCargoProfile`): `release`, with opt-level 1,
+`ci-test` (crate2nix's `testCargoProfile`): the packages' profile
+(`release`), with opt-level 1,
 debug assertions and overflow checks for each workspace member alone
 (`package.<member>`). Without the profiles, `localCrates.test.build` adds
 the same flags to the members. Dependencies, path dependencies outside
