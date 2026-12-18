@@ -251,12 +251,16 @@ applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads 
 | `checks { testInputs ? { }; testKinds ? { }; tests ? true; clippy ? true; }` | `crate-<m>`, `crate-<m>-test`, `crate-<m>-clippy` for every member, `cargo-nix` and, when the release profile applies, `cargo-profile`. `testInputs.<m>` and `testKinds.<m>` are `test`'s `inputs` and `kinds`. |
 | `lint { src; sourceRoot ? null; withClippy ? false; }` | `checks/rust-lint.nix`: rustfmt, cargo deny and, with `withClippy`, clippy with cargo; `pkgs.rustLintToolchain`. It vendors git dependencies with the hashes of crate2nix's `crate-hashes.json`. |
 
-Tests follow the build profile (`testCargoProfile = null`). In the test
-graph, `localCrates.test.build` sets opt-level 1, debug assertions and
-overflow checks for workspace members. External dependencies keep their
-release settings and share derivations wherever features and dependencies
-match. Clippy uses opt-level 0 for the targets it checks, with the same
-assertions. crate2nix compiles the
+Where the release profile applies, the tests build with the profile
+`ci-test` (crate2nix's `testCargoProfile`): `release`, with opt-level 1,
+debug assertions and overflow checks for each workspace member alone
+(`package.<member>`). Without the profiles, `localCrates.test.build` adds
+the same flags to the members. Dependencies, path dependencies outside
+the workspace included, keep their release settings and share
+derivations with the packages wherever features and dependencies match;
+sts' check `crate2nix-test-shares-dependencies` fails when a crate2nix
+sync breaks that. Clippy uses opt-level 0 for the targets it checks,
+with the same assertions. crate2nix compiles the
 tests with `CARGO_MANIFEST_DIR` set to the tested crate's source in the store
 (crate2nixConfig's `test.manifestDirInStore`, on by default for local
 crates): a test that reads a fixture through
@@ -548,9 +552,10 @@ with `flakeModules.rust` as `conventions.rust.workspace.applyCargoProfiles
   opt-level 3, where cargo uses opt-level 0. Overflow checks are on in
   every crate, dependencies included: arithmetic overflow panics.
 - No `-C strip`: nixpkgs' stdenv strips the binaries.
-- The tests and clippy append their flags to the members (`-C
-  debug-assertions=on -C overflow-checks=on`, the tests' `-C opt-level=1`,
-  clippy's `-C opt-level=0`) after the profile's, so theirs win.
+- The members' tests build with the profile `ci-test` (`release` with
+  `-C opt-level=1 -C debug-assertions=on -C overflow-checks=on` for the
+  members only); clippy appends its flags (the same assertions, `-C
+  opt-level=0`) after the profile's, so they win.
 - `checks` gains `cargo-profile`, which fails when `Cargo.toml`'s
   `[profile.release]`, or the one `Cargo.nix` was generated with, differs
   from the standard in one of its keys, and names them (other keys and
