@@ -72,8 +72,8 @@ let
   # * "public" attributes that we attempt to keep stable with new versions of
   #   crate2nix: `rootCrate` (if there is a root crate), `workspaceMembers`,
   #   `checks`, `allWorkspaceMembersChecks`,
-  #   `allWorkspaceMembersTestBuildOnly`, `allWorkspaceMembers`,
-  #   `crateGraph`, `crateGraphJson`,
+  #   `allWorkspaceMembersTestBuildOnly`, `allWorkspaceMembersDoc`,
+  #   `allWorkspaceMembers`, `crateGraph`, `crateGraphJson`,
   #   `registries` (with alternative registries), `defaultLocalCratesFileset`,
   #   `crate2nixConfig`, `crate2nixConfigCrates`, `crate2nixConfigLayers`.
   # * `rootCrate` and each of `workspaceMembers.<name>` have: `packageId`,
@@ -236,6 +236,8 @@ let
           }
         ];
         hasLib = false;
+        examples = [ ];
+        benches = [ ];
         sourceRoots = [ "src/main.rs" ];
         localCrate = "/tools/crates/agent-hook";
         libName = "agent-hook";
@@ -669,6 +671,8 @@ let
           }
         ];
         hasLib = false;
+        examples = [ ];
+        benches = [ ];
         sourceRoots = [ "src/main.rs" ];
         localCrate = "/tools/crates/conventions";
         dependencies = [
@@ -733,6 +737,8 @@ let
           }
         ];
         hasLib = false;
+        examples = [ ];
+        benches = [ ];
         sourceRoots = [ "src/main.rs" ];
         localCrate = "/tools/crates/devc";
         dependencies = [
@@ -1222,6 +1228,8 @@ let
           }
         ];
         hasLib = false;
+        examples = [ ];
+        benches = [ ];
         sourceRoots = [ "src/main.rs" ];
         localCrate = "/tools/crates/jjx";
         dependencies = [
@@ -2046,6 +2054,8 @@ let
           };
         };
         hasLib = true;
+        examples = [ ];
+        benches = [ ];
         sourceRoots = [ "src/lib.rs" ];
         localCrate = "/tools/crates/sysv-shm";
         dependencies = [
@@ -2096,6 +2106,8 @@ let
           }
         ];
         hasLib = false;
+        examples = [ ];
+        benches = [ ];
         sourceRoots = [ "src/main.rs" ];
         localCrate = "/tools/crates/sysv-shm-gc";
         libName = "sysv-shm-gc";
@@ -2876,6 +2888,7 @@ in
     checks
     allWorkspaceMembersChecks
     allWorkspaceMembersTestBuildOnly
+    allWorkspaceMembersDoc
     ;
   inherit (cargoNix)
     allWorkspaceMembers
