@@ -72,8 +72,8 @@ let
   # * "public" attributes that we attempt to keep stable with new versions of
   #   crate2nix: `rootCrate` (if there is a root crate), `workspaceMembers`,
   #   `checks`, `allWorkspaceMembersChecks`,
-  #   `allWorkspaceMembersTestBuildOnly`, `allWorkspaceMembers`,
-  #   `crateGraph`, `crateGraphJson`,
+  #   `allWorkspaceMembersTestBuildOnly`, `allWorkspaceMembersDoc`,
+  #   `allWorkspaceMembers`, `crateGraph`, `crateGraphJson`,
   #   `registries` (with alternative registries), `defaultLocalCratesFileset`,
   #   `crate2nixConfig`, `crate2nixConfigCrates`, `crate2nixConfigLayers`.
   # * `rootCrate` and each of `workspaceMembers.<name>` have: `packageId`,
@@ -169,6 +169,8 @@ let
         version = "0.1.0";
         edition = "2024";
         hasLib = true;
+        examples = [ ];
+        benches = [ ];
         sourceRoots = [ "src/lib.rs" ];
         localCrate = "/crates/one";
         dependencies = [
@@ -206,6 +208,8 @@ let
           }
         ];
         features = {
+          "extra" = [ ];
+          "other" = [ ];
           "plain" = [
             "dep:x"
             "dep:xx"
@@ -230,6 +234,8 @@ let
         version = "0.1.0";
         edition = "2024";
         hasLib = true;
+        examples = [ ];
+        benches = [ ];
         sourceRoots = [ "src/lib.rs" ];
         localCrate = "/crates/two";
         dependencies = [
@@ -267,6 +273,7 @@ let
         edition = "2024";
         localCrate = "/y";
         features = {
+          "a" = [ ];
           "default" = [ "a" ];
         };
         resolvedDefaultFeatures = [
@@ -280,6 +287,7 @@ let
         edition = "2024";
         localCrate = "/z";
         features = {
+          "std" = [ ];
         };
         resolvedDefaultFeatures = [ "std" ];
       };
@@ -295,6 +303,7 @@ in
     checks
     allWorkspaceMembersChecks
     allWorkspaceMembersTestBuildOnly
+    allWorkspaceMembersDoc
     ;
   inherit (cargoNix)
     allWorkspaceMembers
