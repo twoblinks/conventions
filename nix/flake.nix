@@ -29,7 +29,7 @@
     # commit whose tree the monorepo's public/crate2nix holds. A sync of
     # that directory bumps this rev to the synced commit, with
     # `crate2nix generate` in every workspace.
-    crate2nix.url = "git+https://github.com/nix-community/crate2nix?shallow=1&rev=3e12be7e8163b6bd2da39014f384464048d207a3";
+    crate2nix.url = "git+https://github.com/nix-community/crate2nix?shallow=1&rev=78040a6dfdb65368d2fe5c3030ea7bc65f7d846a";
     crate2nix.flake = false;
   };
 
