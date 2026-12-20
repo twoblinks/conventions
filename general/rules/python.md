@@ -52,5 +52,7 @@ Python that Nix runs (NixOS test scripts, Nix writers) lives in its own
   annotation as undefined. The dev shell links nixpkgs'
   `nixos/lib/test-driver/src/test_driver` and
   `nixos/lib/test-script-prepend.py` for `[tool.ty.environment] extra-paths`.
-- Such tests set `skipLint` and `skipTypeCheck`; a flake check runs ruff
-  and ty on the scripts instead.
+- Such tests set `skipTypeCheck` (nixpkgs' type check does not see those
+  paths); a flake check runs ruff and ty on the scripts. They keep
+  nixpkgs' lint (`ruff --select F`): it is cheap, and `skipLint` prints an
+  evaluation warning for every test.
