@@ -332,6 +332,7 @@ in
             rust-test = pkgs.callPackage ../checks/rust-test.nix {
               inherit (ws) src testInputs;
               rustToolchain = cfg.toolchain;
+              outputHashes = workspace.gitOutputHashes;
             };
           }
           // lib.optionalAttrs (builtins.pathExists toolchainFile) {
