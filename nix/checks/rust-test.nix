@@ -1,5 +1,7 @@
 # `cargo test` on a Cargo workspace (unit, integration and doc tests), offline
 # with the crates vendored from Cargo.lock. `testInputs` go on PATH.
+# `outputHashes`: the hashes of the git dependencies, as importCargoLock
+# takes them (crate2nixWorkspace's `gitOutputHashes`).
 {
   lib,
   stdenv,
@@ -7,6 +9,7 @@
   rustToolchain,
   testInputs ? [ ],
   src,
+  outputHashes ? { },
 }:
 let
   rustPlatform = makeRustPlatform {
@@ -17,7 +20,12 @@ in
 stdenv.mkDerivation {
   name = "rust-test";
   inherit src;
-  cargoDeps = rustPlatform.importCargoLock { lockFile = "${src}/Cargo.lock"; };
+  # The lock's contents, not its path: a path below `src` brings all of
+  # it into the vendor directory, which then changes with every file.
+  cargoDeps = rustPlatform.importCargoLock {
+    lockFileContents = builtins.readFile "${src}/Cargo.lock";
+    inherit outputHashes;
+  };
   nativeBuildInputs = [
     rustPlatform.cargoSetupHook
     rustToolchain
