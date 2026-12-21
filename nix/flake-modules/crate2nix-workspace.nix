@@ -766,6 +766,9 @@ in
     test
     cargoNixCurrent
     cargoProfileStandard
+    # For other checks that vendor the crates from Cargo.lock with
+    # importCargoLock, as `lint` does.
+    gitOutputHashes
     ;
   clippy = clippyMember;
 
