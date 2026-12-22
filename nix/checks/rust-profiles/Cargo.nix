@@ -74,7 +74,7 @@ let
   #   `checks`, `allWorkspaceMembersChecks`,
   #   `allWorkspaceMembersTestBuildOnly`, `allWorkspaceMembersDevInputs`,
   #   `allWorkspaceMembersDoc`, `allWorkspaceMembers`, `crateGraph`,
-  #   `crateGraphJson`,
+  #   `crateGraphJson`, `rustProjectJson` (for rust-analyzer),
   #   `registries` (with alternative registries), `defaultLocalCratesFileset`,
   #   `crate2nixConfig`, `crate2nixConfigCrates`, `crate2nixConfigLayers`.
   # * `rootCrate` and each of `workspaceMembers.<name>` have: `packageId`,
@@ -217,6 +217,7 @@ let
           "src/main.rs"
         ];
         localCrate = "/crates/app";
+        hasBuildScript = true;
         dependencies = [
           "answer"
           "dep"
@@ -249,6 +250,7 @@ in
     allWorkspaceMembers
     crateGraph
     crateGraphJson
+    rustProjectJson
     defaultLocalCratesFileset
     crate2nixConfig
     crate2nixConfigCrates
