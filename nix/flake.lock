@@ -32,16 +32,16 @@
     "crate2nix": {
       "flake": false,
       "locked": {
-        "lastModified": 1797943180,
-        "narHash": "sha256-uiVcBB5SBfOLg903P/eRRH0Q3Pe/9TFUiOQLfDWADkk=",
+        "lastModified": 1797952510,
+        "narHash": "sha256-eA3BZcbftmLrM8bHTAFBJhSVmC2cxVwU3nA6sRyIY9Q=",
         "ref": "refs/heads/master",
-        "rev": "493e9c51960cf44489f9ff23c4bd73e817359fbf",
+        "rev": "4fd2d6fb1f98d83fc964bedb7046d9e4cf20702f",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/nix-community/crate2nix"
       },
       "original": {
-        "rev": "493e9c51960cf44489f9ff23c4bd73e817359fbf",
+        "rev": "4fd2d6fb1f98d83fc964bedb7046d9e4cf20702f",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/nix-community/crate2nix"
