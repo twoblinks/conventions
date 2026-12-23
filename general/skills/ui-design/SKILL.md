@@ -106,7 +106,12 @@ person's desktop.
 1. Take screenshots: light and dark; 1280, 800 and 375 px wide; hover
    and focus; every state the change touches, including errors, empty,
    and much more data (long names, many rows). For a change, before and
-   after.
+   after. Look at each one yourself. Where the tool that reads files
+   is refused (a sandboxed session), a command shows a picture: Claude
+   Code shows a line `data:image/png;base64,…` as one when it is the
+   call's only output, with nothing else printed on stdout or stderr
+   (the session's notes name a command that prints it, if there is
+   one).
 2. Click every new button and link, end to end. Run a flow as a new
    person: logged out, in a private window.
 3. Add a browser test for new states; have a separate reviewer judge
