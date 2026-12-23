@@ -5,11 +5,11 @@ status updates and chat.
 
 - Use simple, precise, short language. Do not try to sound smart.
 - Prefer plain words over jargon. Define a term once if it is needed.
-- Say what happens, not which mechanism does it, and show it with an
-  example: a named person, a file, what each sees. "Bob asks Ada's laptop
-  for a file of her other share and gets it", not "a peer that may read
-  may read all of the store". In a proposal, the rule first, then the
-  example, then the detail an implementer needs.
+- Say what happens for the reader, and show an abstract point with a
+  concrete example. "Bob opens Ada's link to one file and can read the
+  whole folder", not "read access is granted per folder". In a proposal:
+  the behaviour first, then the example, then the detail an implementer
+  needs.
 - Lead with the answer or the change. Background after, only if needed.
 - Do not repeat what the reader just saw (code, diff, previous message).
 - Keep default agent context brief: a trigger and a link to the relevant
