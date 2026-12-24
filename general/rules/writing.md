@@ -5,6 +5,15 @@ status updates and chat.
 
 - Use simple, precise, short language. Do not try to sound smart.
 - Prefer plain words over jargon. Define a term once if it is needed.
+- Say what happens for the reader, and show an abstract point with a
+  concrete example. "Vera opens Sherry's link to one file and can read
+  the whole folder", not "read access is granted per folder". In a
+  proposal: the behaviour first, then the example, then the detail an
+  implementer needs.
+- Name the people of an example so that the name tells the role, and
+  say the role once: Sherry owns the share, Vera can only view it,
+  Derrick synced it to his disk. Not "Alice" and "Bob", which tell the
+  reader nothing.
 - Lead with the answer or the change. Background after, only if needed.
 - Do not repeat what the reader just saw (code, diff, previous message).
 - Keep default agent context brief: a trigger and a link to the relevant
