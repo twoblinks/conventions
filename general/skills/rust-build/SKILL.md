@@ -24,6 +24,7 @@ applyCargoProfiles = false; }` keeps a build without Cargo's profiles,
 | A nixpkgs package, unpatched (`pkgs.ripgrep`) | Leave it alone: it comes from the binary cache. |
 | A program we build with cargo (patched or vendored upstream) | `pkgs.rustToolchainPlatform.buildRustPackage` (overlay): our rustc, nixpkgs' `rustPlatform` API. |
 | Our own workspace | crate2nix: `pkgs.crate2nixWorkspace { root; }` (overlay) or `flakeModules.rust`. |
+| Crates of it that crate2nix's graphs do not have (built for WebAssembly with cargo, with a `--cfg` for all crates) | A derivation with `cargoSetupHook`, in `pkgs.withCargoDependencies { commands; }` (overlay): the dependencies are a derivation of their own, and a change to the sources compiles only the workspace's crates. |
 
 Never override `pkgs.rustc`, `pkgs.cargo` or `pkgs.rustPlatform`: every
 Rust package of nixpkgs would be rebuilt instead of taken from the cache.

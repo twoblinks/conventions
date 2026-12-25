@@ -51,6 +51,9 @@
 #   Nix's sandbox give the same bytes. For cargo builds with a toolchain of
 #   their own: add it to nativeBuildInputs. buildRustCrate maps it to / by
 #   itself (build-rust-crate's build-crate.nix).
+# - pkgs.withCargoDependencies { commands; } drv: a derivation that builds
+#   with cargo, its dependencies compiled in a derivation of their own
+#   (../cargo-dependencies).
 #
 # nixpkgs' own rustc and rustPlatform stay: replacing them would rebuild
 # every Rust package of nixpkgs instead of taking it from the binary cache.
@@ -265,6 +268,7 @@ in
     buildRustCrateForProfiles = withDocsFreeSources (toolchainBuildRustCrate final prev);
     defaultCrateOverrides = crateOverrides final prev;
     rustBuildDirHook = final.makeSetupHook { name = "rust-build-dir-hook"; } ./rust-build-dir-hook.sh;
+    withCargoDependencies = final.callPackage ../cargo-dependencies { };
     rustToolchainPlatform =
       (final.makeRustPlatform {
         rustc = final.rustToolchain;
@@ -813,6 +817,47 @@ in
           touch $out
         '';
 
+      # withCargoDependencies: the build compiles the crates of the
+      # workspace and beside it, and no dependency; its test, whose path the
+      # manifest names, runs with the crates and not their stubs. `cfg-if` is
+      # both a path crate, which only a feature turns on, and a dependency
+      # from the registry: neither is kept.
+      checks.rust-cargo-dependencies =
+        let
+          app =
+            rustPkgs.withCargoDependencies
+              { commands = "cargo test --no-run --offline --locked --features app/ours"; }
+              (
+                rustPkgs.stdenv.mkDerivation {
+                  name = "app";
+                  src = lib.cleanSource ../checks/rust-cargo-dependencies;
+                  sourceRoot = "source/workspace";
+                  cargoDeps = rustPkgs.rustToolchainPlatform.importCargoLock {
+                    lockFile = ../checks/rust-cargo-dependencies/workspace/Cargo.lock;
+                  };
+                  nativeBuildInputs = [
+                    rustPkgs.rustToolchainPlatform.cargoSetupHook
+                    rustPkgs.rustToolchain
+                  ];
+                  buildPhase = ''
+                    runHook preBuild
+                    export HOME=$TMPDIR
+                    cargo test --offline --locked --features app/ours 2>&1 | tee log
+                    runHook postBuild
+                  '';
+                  installPhase = "cp log $out";
+                }
+              );
+        in
+        pkgs.runCommand "rust-cargo-dependencies" { } ''
+          [ "$(cd ${app.cargoDependencies}/target/debug/build && echo *)" = itoa ]
+          grep -F 'Compiling app v' ${app}
+          grep -F 'Compiling outside v' ${app}
+          grep -F 'Compiling cfg-if v0.1.0 ' ${app}
+          if grep -F 'Compiling itoa' ${app}; then exit 1; fi
+          grep -F 'test prints_twice ... ok' ${app}
+          touch $out
+        '';
       # The fixes of crateFixes still match the sources they patch:
       # multiversion-macros 0.8.1 has no HashMap left in its dispatcher;
       # 0.9, which has the fix upstream, is left alone. aws-lc-sys uses the

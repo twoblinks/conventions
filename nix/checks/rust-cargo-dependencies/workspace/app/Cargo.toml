@@ -1,0 +1,15 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+cfg-if = "1"
+itoa = "1"
+ours = { path = "../../cfg-if", package = "cfg-if", optional = true }
+outside = { path = "../../outside" }
+
+[[test]]
+name = "prints"
+path = "checks/prints.rs"
