@@ -245,7 +245,7 @@ applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads 
 |---|---|
 | `members` | `{ <member> = package; }` (what `crate2nixMembers` returns). |
 | `binary { package; pname ? package; }` | The member's package, the same derivation as in `members`, with `meta.mainProgram` merged in; a variant made with `override` or `overrideAttrs` keeps the name. |
-| `test <member> { inputs ? [ ]; env ? { }; kinds ? true; }` | The member's unit and integration tests, compiled at `-C opt-level=1` and run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. `kinds` is crate2nix's `runTests`: `true` for all, or a list of `lib`, `bins`, `integration` (integration tests) and `doc`; `[ "lib" ]` compiles the library's test executable alone, neither the library as an rlib nor the binaries, as `cargo test --lib`. |
+| `test <member> { inputs ? [ ]; env ? { }; kinds ? true; targets ? null; }` | The member's unit and integration tests, compiled at `-C opt-level=1` and run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. `kinds` is crate2nix's `runTests`: `true` for all, or a list of `lib`, `bins`, `integration` (integration tests) and `doc`; `[ "lib" ]` compiles the library's test executable alone, neither the library as an rlib nor the binaries, as `cargo test --lib`. `targets` names the only targets to run (`[ "api" ]` for `tests/api.rs`), on the test build of all kinds, which the member's tests without `kinds` share. |
 | `clippy <member>` | crate2nix's `clippy` and `clippyTests` checks together. They check regular and test targets with the member's Cargo lints, `-D warnings` and `-C opt-level=0`, emitting metadata only. |
 | `cargoNixCurrent` | Fails when `Cargo.nix` does not list the packages of `Cargo.lock`, by name and version, or a member's tests and binaries as Cargo infers them in its directory (`tests/*.rs`, `tests/*/main.rs`, `src/main.rs`, `src/bin/*.rs`, `src/bin/*/main.rs`; not with `autotests`/`autobins` off, nor where a declared target takes the name or path), or lists a target whose file is gone: crate2nix builds only the tests `Cargo.nix` lists. |
 | `cargoProfileStandard` | Fails when the release profile of `Cargo.toml` or `Cargo.nix` is not the standard, or `Cargo.nix` is stale ("Release profile" below). |
@@ -311,8 +311,8 @@ own crates compile with the lints of their Cargo.toml
 (`localCrates.lints = "cargo"`), capped at "warn"
 (`localCrates.capLints`), so their warnings show in the build log and no
 lint fails the build. An explicit `lints` table replaces the Cargo lint
-default. The default test uses the member's `checks.tests`. With inputs or
-environment variables, `runTests` passes them to the tests and setup hooks.
+default. The default test uses the member's `checks.tests`. With inputs,
+environment variables or `targets`, `runTests` passes them to the tests and setup hooks.
 Selecting kinds uses `build.override { runTests = kinds; }` so unselected
 targets need not compile. This path runs in the build phase, without the
 check phase hooks. crate2nixWorkspace applies the workspace's own
