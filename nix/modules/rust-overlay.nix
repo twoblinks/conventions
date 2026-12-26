@@ -591,6 +591,7 @@ in
         env.GREETING = "hi";
       };
       helloLibTest = fixture.test "hello" { kinds = [ "lib" ]; };
+      helloTargetTest = fixture.test "hello" { targets = [ "hello" ]; };
       # The crate `name` among the dependencies of a `hello` derivation.
       depOf = name: drv: lib.findFirst (dep: dep.crateName == name) null drv.dependencies;
       greetOf = depOf "greet";
@@ -1102,6 +1103,10 @@ in
           has "TEST_KINDS_BUILD_LIB" helloLibTest.testCrate && !has "TEST_KINDS_BUILD_LIB" helloTest.testCrate
         ) "crate2nixWorkspace: `kinds` does not reach crate2nix's buildRustCrate";
         assert lib.assertMsg (
+          helloTargetTest.testCrate.drvPath == helloTest.testCrate.drvPath
+          && !(builtins.tryEval (fixture.test "hello" { targets = [ "nope" ]; }).drvPath).success
+        ) "crate2nixWorkspace: `targets` does not reach crate2nix's `runTests`, or builds the tests again";
+        assert lib.assertMsg (
           (greetOf fixture.members.hello).drvPath == (greetOf helloClippy).drvPath
         ) "crate2nixWorkspace: the clippy graph builds the dependency again";
         assert lib.assertMsg (
@@ -1132,6 +1137,7 @@ in
               '';
             };
             test-lib = helloLibTest;
+            test-targets = helloTargetTest;
           }
           // {
             clippy = fixture.clippy "hello";

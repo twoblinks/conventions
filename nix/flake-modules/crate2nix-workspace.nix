@@ -528,12 +528,17 @@ let
   # kinds, or a list of "lib", "bins", "integration" and "doc". With crate2nix's
   # buildRustCrate, a list compiles and runs only those kinds, as cargo
   # does: `[ "lib" ]` neither the library as an rlib nor the binaries.
+  # `targets`: the names of the only targets to run, of those kinds
+  # (`[ "api" ]` for tests/api.rs); one that the member does not have is
+  # an error. The test build is then that of all kinds, shared with
+  # the member's tests without `kinds`.
   test =
     name:
     {
       inputs ? [ ],
       env ? { },
       kinds ? true,
+      targets ? null,
     }:
     let
       m = testMembers.${name};
@@ -545,7 +550,16 @@ let
           testInputs = inputs;
         }).test;
     in
-    if kinds != true || !(m ? runTests) then
+    if targets != null then
+      assert lib.assertMsg (m ? runTests)
+        "crate2nixWorkspace: `targets` of the tests of ${name} needs a newer Cargo.nix: run `crate2nix generate`.";
+      m.runTests (
+        {
+          inherit inputs env targets;
+        }
+        // lib.optionalAttrs (kinds != true) { inherit kinds; }
+      )
+    else if kinds != true || !(m ? runTests) then
       if env == { } then
         selected
       else
