@@ -25,6 +25,7 @@
   python3,
   runCommand,
   writeText,
+  brotli,
 }:
 {
   pname,
@@ -38,6 +39,11 @@
   # (so that an update is looked at again): the license their LICENSE files
   # give, as an SPDX expression.
   licenseExceptions ? { },
+  # Whether the package's text files and WebAssembly modules over 1 KiB
+  # also have their Brotli form, `<file>.br` next to them, for a server that
+  # sends it to browsers that take it (`Content-Encoding: br`). Only where
+  # it is smaller.
+  precompress ? false,
   nodejs ? nodejs_24,
 }:
 let
@@ -72,6 +78,7 @@ buildNpmPackage (
   common
   // {
     inherit pname;
+    nativeBuildInputs = lib.optional precompress brotli;
     postBuild = ''
       npm run check
       npm test
@@ -79,6 +86,16 @@ buildNpmPackage (
     installPhase = ''
       runHook preInstall
       cp -r dist "$out"
+    ''
+    + lib.optionalString precompress ''
+      find "$out" -type f -size +1k \( -name '*.html' -o -name '*.js' -o -name '*.css' \
+        -o -name '*.json' -o -name '*.svg' -o -name '*.txt' -o -name '*.wasm' \) \
+        -print0 | while IFS= read -r -d "" file; do
+          brotli --best --keep "$file"
+          [ "$(stat -c %s "$file.br")" -lt "$(stat -c %s "$file")" ] || rm "$file.br"
+        done
+    ''
+    + ''
       runHook postInstall
     '';
     passthru = {
