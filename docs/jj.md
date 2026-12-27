@@ -14,6 +14,7 @@ Aliases for the daily round trip with a GitHub remote `origin`, from
 | `jj sync [base]` | Fetch and rebase the stack onto the latest `base@origin`. |
 | `jj pull [bookmark \| number]` | Fetch a branch or pull request, track it, and put local changes on top. |
 | `jj tidy [-n] [--offline]` | Fetch, abandon local changes that are already on trunk, offer to remove workspaces with nothing else; `-n` only lists them, `--offline` does not fetch. |
+| `jj tidy --auto [--idle-days n]` | The same without asking, for a timer: only what is unused for 7 (`n`) days and safe to drop, see [Automatic cleanup](#automatic-cleanup). |
 | `jj wt [name] [-r rev]`, `jt` | Change to workspace `name`, made in `.claude/worktrees/name` on the latest trunk (or `rev`) when there is none; without a name to the default workspace. |
 | `jj wr [name] [--keep-external-cargo-cache]` | Remove workspace `name`, by default the current one, and change to the default workspace. |
 
@@ -120,8 +121,48 @@ FSEvents hold nothing open and go unnoticed, and so does an idle Claude Code
 session that switched into the workspace: its process stays in the
 directory it started in. It asks for each one, and only on a terminal.
 
+Conflicted bookmarks get origin's version, in `jj tidy` and `jj tidy
+--auto`, also when only concurrent local commands made the conflict and
+origin did not move. The local versions stay in the repository without the
+bookmark; tidy prints their commits. A conflicted bookmark that origin no
+longer has is forgotten when all its commits are merged, and else kept and
+named.
+
+### Automatic cleanup
+
+`jj tidy --auto` asks nothing, so it takes less than `jj tidy`:
+
+- **Workspaces**: only those in `.claude/worktrees/` and `.worktrees/`
+  without use for `--idle-days` (7): no operation that jj recorded from
+  them, no rewrite of their working-copy commit, no file written in or
+  moved into them, no `jj wt` to them, and no process in them (as `jj tidy`
+  sees it). `jj sync` or `jj tidy` in another workspace is no use. It
+  checks this again right before it deletes one.
+- It keeps an idle workspace that has unmerged changes, another workspace
+  or git worktree in it, a `git worktree lock`, a sparse working copy, or
+  files that jj does not track (such as `.env`, a `terraform.tfstate`, or
+  one over jj's size limit for new files). Links, caches (`.direnv`,
+  `node_modules`, any directory with a `CACHEDIR.TAG` such as cargo's
+  `target`), `.claude/settings.local.json` and `.scratch/` may go, but not a
+  `.scratch/` with a repository in it. A stale workspace it only updates.
+- **Changes**: merged ones, and empty ones without description and
+  bookmark, when last rewritten before that time and nothing that stays
+  builds on them: no other change, no workspace, no branch on a remote.
+  So it moves no change. The rest is for `jj tidy`.
+
+Limit: a session that works in a workspace unused for that long, but
+started elsewhere, did not use `jj wt` and has written nothing yet, goes
+unnoticed.
+
+It does not touch workspaces in use, not even to snapshot them, except the
+one it runs in, as every jj command does. When that one is stale, it stops
+and says so: updating it could replace files someone is editing. It prints what it did and which
+idle workspaces it kept, and why; `-n` only prints, and may name a workspace that
+the real run keeps for edits jj has not seen. `jj op restore` brings
+back changes and bookmarks, not deleted files.
+
 Other workspaces: `jj sync`, `jj pull` and `jj tidy` may rewrite the
-changes that other workspaces are on, which leaves them stale (jj only
+changes that other workspaces are on (`jj tidy --auto` does not), which leaves them stale (jj only
 updates the current one). So they first snapshot the other workspaces, so
 that edits go along, and afterwards run `jj workspace update-stale` in each.
 A workspace that is stale already is updated first; jj then keeps its edits

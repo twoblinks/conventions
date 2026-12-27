@@ -12,7 +12,9 @@ what is provably merged or unused, and report the rest.
 
 1. `jj tidy -n` ([docs/jj.md](../../../docs/jj.md)) lists the merged changes
    and the workspaces it would remove. Treat its list as candidates, not as
-   the answer (see "What `jj tidy` misses").
+   the answer (see "What `jj tidy` misses"). `jj tidy --auto` (a timer may
+   run it) asks nothing and takes only what is unused for days; `-n` with it
+   says why it keeps a workspace.
 2. Find out which workspaces are in use (next section).
 3. Look at the state:
    - `jj bookmark list --conflicted`
@@ -81,8 +83,9 @@ what is provably merged or unused, and report the rest.
     <bookmark>@origin --to <bookmark>` stays empty. Do this only in a
     workspace no one uses; otherwise tell its session.
   - Then abandon the copies and whatever is only their conflict resolution.
-- **Conflicted bookmarks** of merged pull requests: one side is usually the
-  merged head. Forget them.
+- **Conflicted bookmarks** that origin no longer has, with unmerged
+  changes: `jj tidy` names them. The others get origin's version, or go
+  when merged.
 
 ## Commands
 

@@ -8,7 +8,9 @@ session can overwrite a file with a generic name there, and nothing deletes
 the files when the workspace goes.
 
 - `.scratch/` is ignored (rule `text-files`; `conventions sync` also adds
-  it to the exclude file) and goes with the workspace (`jjx wr`).
+  it to the exclude file) and goes with the workspace: with `jjx wr`, or
+  days after its last use where `jj tidy --auto` runs. Copy out what
+  should stay.
 - Pass the file on rather than quoting a long text in a command
   (`gh pr create --body-file .scratch/pr-<topic>.md`, `jj describe
   --stdin < .scratch/msg-<topic>.md`). Read a body file again right
