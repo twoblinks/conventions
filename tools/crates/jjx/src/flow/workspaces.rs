@@ -21,6 +21,9 @@ pub(crate) const DIR: &str = ".claude/worktrees";
 /// keep working wherever jj knows them; `jj wr` also recognizes a leftover
 /// directory there.
 pub(crate) const OLD_DIR: &str = ".worktrees";
+/// A file in a workspace that `jj wt` writes when it changes to it, so that
+/// `jj tidy --auto` sees a use that has changed nothing yet.
+pub(super) const USED: &str = ".jj/jjx-used";
 
 /// `jj wt`: print the directory of workspace `name` that matches the
 /// current one (see `same_dir`); the workspace is made in
@@ -104,7 +107,10 @@ fn wt_root(tools: &Tools, name: Option<&str>, rev: Option<&str>) -> Result<PathB
         if rev.is_some() {
             return Err(format!("workspace {name} exists; -r is for new ones"));
         }
-        return root(tools, name);
+        let root = root(tools, name)?;
+        // Best effort: only `jj tidy --auto` reads it.
+        let _ = fs::write(root.join(USED), "");
+        return Ok(root);
     }
     if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
         return Err(format!("not a workspace name: {name:?}"));
@@ -272,6 +278,7 @@ pub(crate) fn wr_dir(
             root,
         },
         keep_external_cargo_cache,
+        || Ok(()),
     );
     // Also when it forgot the workspace but could not delete all of it.
     let gone = removed.is_ok() || names(&in_main).is_ok_and(|names| !names.contains(&name));
@@ -495,7 +502,7 @@ pub(crate) fn remove_confirmed(
         } else if dry_run {
             eprintln!("jjx: would remove {what}");
         } else if confirm(&format!("remove {what}?"))
-            && let Err(e) = remove(tools, ws, false)
+            && let Err(e) = remove(tools, ws, false, || Ok(()))
         {
             eprintln!("jjx: {e}");
             failed.push(ws.name.as_str());
@@ -512,8 +519,14 @@ pub(crate) fn remove_confirmed(
 /// directories of it (see `cargo_build_dirs`). `tools` runs in the default
 /// workspace. Callers check `deletable` first. Should deleting still fail,
 /// it has forgotten the workspace, deletes the build directories and says
-/// so.
-fn remove(tools: &Tools, ws: &Workspace, keep_external_cargo_cache: bool) -> Result<(), String> {
+/// so. `ready` runs right before the first change, and stops it with an
+/// error.
+pub(super) fn remove(
+    tools: &Tools,
+    ws: &Workspace,
+    keep_external_cargo_cache: bool,
+    ready: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     if let Some(root) = &ws.root {
         // Only a workspace root: never delete what is not one.
         if !root.join(".jj").is_dir() {
@@ -528,6 +541,7 @@ fn remove(tools: &Tools, ws: &Workspace, keep_external_cargo_cache: bool) -> Res
             .as_deref()
             .map_or_else(Vec::new, |root| cargo_build_dirs(tools, root))
     };
+    ready()?;
     tools.jj_run(&["workspace", "forget", &ws.name])?;
     let mut result = Ok(());
     if let Some(root) = &ws.root {
@@ -556,7 +570,7 @@ fn remove(tools: &Tools, ws: &Workspace, keep_external_cargo_cache: bool) -> Res
 /// order, `.jj` and `.git` among them. Misses sticky and append-only
 /// directories (`chflags uappnd`, `chattr +a`) and immutable files
 /// (`chflags uchg`, `chattr +i`).
-fn deletable(root: &Path) -> Result<(), String> {
+pub(super) fn deletable(root: &Path) -> Result<(), String> {
     const SHOWN: usize = 10;
     let parent = root.parent().unwrap_or(root);
     let parent_metadata = fs::metadata(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -873,7 +887,7 @@ pub(crate) fn build_dir(tools: &Tools, dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// The processes using a path at or below `dir`, as `command (pid)`.
-fn users(paths: &[(String, PathBuf)], dir: &Path) -> Vec<String> {
+pub(super) fn users(paths: &[(String, PathBuf)], dir: &Path) -> Vec<String> {
     let Ok(dir) = fs::canonicalize(dir) else {
         return Vec::new();
     };
@@ -890,7 +904,7 @@ fn users(paths: &[(String, PathBuf)], dir: &Path) -> Vec<String> {
 /// working directories, and the files they have open. On Linux from /proc,
 /// all open files; else from lsof, only the `roots` themselves, which is
 /// cheap and what IDEs hold open to watch a project (Zed on macOS).
-fn process_paths(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
+pub(super) fn process_paths(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return lsof_paths(roots);
     };
@@ -904,6 +918,9 @@ fn process_paths(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
         else {
             continue;
         };
+        if starting_child(&entry.path()) {
+            continue;
+        }
         let comm = fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
         let process = format!("{} ({pid})", comm.trim());
         let fds = fs::read_dir(entry.path().join("fd")).into_iter().flatten();
@@ -916,6 +933,21 @@ fn process_paths(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
         }
     }
     paths
+}
+
+/// Whether the process at `proc` is a child of this one that has not
+/// started its program yet: until then it holds this process's files open,
+/// among them directories that it reads. The tests run such commands on
+/// other threads.
+fn starting_child(proc: &Path) -> bool {
+    let program = |proc: &Path| fs::read_link(proc.join("exe")).ok();
+    let parent = || {
+        let status = fs::read_to_string(proc.join("status")).ok()?;
+        let parent = status.lines().find_map(|l| l.strip_prefix("PPid:"))?;
+        parent.trim().parse::<u32>().ok()
+    };
+    program(proc).is_some_and(|exe| program(Path::new("/proc/self")) == Some(exe))
+        && parent() == Some(std::process::id())
 }
 
 /// `lsof -F pcn` prints `p<pid>`, `c<command>` and `n<path>` lines; `-d
@@ -953,7 +985,7 @@ fn parse_lsof(out: &str) -> Vec<(String, PathBuf)> {
 }
 
 /// The default workspace's root, else the current one's.
-fn main_root(tools: &Tools) -> Result<PathBuf, String> {
+pub(super) fn main_root(tools: &Tools) -> Result<PathBuf, String> {
     root_of(tools, &["workspace", "root", "--name", "default"])
         .or_else(|_| root_of(tools, &["workspace", "root"]))
 }
@@ -971,7 +1003,7 @@ fn current_name(tools: &Tools) -> Result<String, String> {
 
 /// The root of workspace `name`; an error when its directory is gone. jj
 /// before 0.46 fails then, later versions print the missing directory.
-fn root(tools: &Tools, name: &str) -> Result<PathBuf, String> {
+pub(super) fn root(tools: &Tools, name: &str) -> Result<PathBuf, String> {
     let root = root_of(tools, &["workspace", "root", "--name", name])?;
     if !root.join(".jj").is_dir() {
         return Err(format!("the directory of workspace {name} is gone"));
@@ -979,20 +1011,21 @@ fn root(tools: &Tools, name: &str) -> Result<PathBuf, String> {
     Ok(root)
 }
 
-fn root_of(tools: &Tools, args: &[&str]) -> Result<PathBuf, String> {
+pub(super) fn root_of(tools: &Tools, args: &[&str]) -> Result<PathBuf, String> {
     Ok(PathBuf::from(tools.jj(args)?.trim_end_matches('\n')))
 }
 
-fn names(tools: &Tools) -> Result<Vec<String>, String> {
+pub(super) fn names(tools: &Tools) -> Result<Vec<String>, String> {
     Ok(super::lines(&tools.jj(&[
         "workspace",
         "list",
         "-T",
-        r#"name ++ "\n""#,
+        // Without the quotes that a revset needs around some names.
+        r#"stringify(name) ++ "\n""#,
     ])?))
 }
 
-fn utf8(path: &Path) -> Result<&str, String> {
+pub(super) fn utf8(path: &Path) -> Result<&str, String> {
     path.to_str()
         .ok_or_else(|| format!("{} is not UTF-8", path.display()))
 }

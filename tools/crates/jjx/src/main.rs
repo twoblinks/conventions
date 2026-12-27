@@ -59,7 +59,7 @@ enum Command {
     /// Fetch and abandon the local changes that are already on trunk (e.g.
     /// squash-merged); other changes stay where they are. Then offer to
     /// remove the workspaces that hold nothing else, with their cargo build
-    /// directories.
+    /// directories. Conflicted bookmarks get origin's version.
     Tidy {
         /// Only show the changes and workspaces.
         #[arg(short = 'n', long)]
@@ -68,6 +68,15 @@ enum Command {
         /// the fetch cannot reach origin.
         #[arg(long)]
         offline: bool,
+        /// Ask nothing, for a timer: remove only workspaces unused for
+        /// `--idle-days`, without files that jj does not have, and abandon only
+        /// merged and empty changes that old, on which nothing builds.
+        #[arg(long)]
+        auto: bool,
+        /// Days without use after which --auto takes something.
+        #[arg(long, requires = "auto", default_value_t = 7,
+              value_parser = clap::value_parser!(u32).range(1..=3650))]
+        idle_days: u32,
     },
     /// Print the root of workspace NAME, made in .claude/worktrees/NAME of the
     /// default workspace when there is none (default: the default
@@ -105,7 +114,16 @@ fn main() -> ExitCode {
         .and_then(|(bookmark, gh_args)| flow::pr(&tools, bookmark.as_deref(), &gh_args)),
         Command::Sync { base } => flow::sync(&tools, base.as_deref()),
         Command::Pull { target } => flow::pull(&tools, target.as_deref()),
-        Command::Tidy { dry_run, offline } => flow::tidy(&tools, *dry_run, *offline, &mut confirm),
+        Command::Tidy {
+            dry_run,
+            offline,
+            auto: true,
+            idle_days,
+        } => flow::Idle::days(*idle_days)
+            .and_then(|idle| flow::tidy_auto(&tools, *dry_run, *offline, idle)),
+        Command::Tidy {
+            dry_run, offline, ..
+        } => flow::tidy(&tools, *dry_run, *offline, &mut confirm),
         Command::Wt { name, revision } => flow::wt(&tools, name.as_deref(), revision.as_deref()),
         Command::Wr {
             name,
@@ -307,11 +325,35 @@ mod tests {
             (&["tidy", "--offline"][..], false, true),
             (&["tidy", "-n", "--offline"][..], true, true),
         ] {
-            let Command::Tidy { dry_run, offline } = parse(args).unwrap().command else {
+            let Command::Tidy {
+                dry_run,
+                offline,
+                auto,
+                ..
+            } = parse(args).unwrap().command
+            else {
                 panic!("expected tidy");
             };
-            assert_eq!((dry_run, offline), (dry, off));
+            assert_eq!((dry_run, offline, auto), (dry, off, false));
         }
+    }
+
+    #[test]
+    fn tidy_auto_options() {
+        for (args, days) in [
+            (&["tidy", "--auto"][..], 7),
+            (&["tidy", "--auto", "--idle-days", "30"], 30),
+        ] {
+            let Command::Tidy {
+                auto, idle_days, ..
+            } = parse(args).unwrap().command
+            else {
+                panic!("expected tidy");
+            };
+            assert_eq!((auto, idle_days), (true, days));
+        }
+        assert!(parse(&["tidy", "--idle-days", "30"]).is_err());
+        assert!(parse(&["tidy", "--auto", "--idle-days", "0"]).is_err());
     }
 
     #[test]

@@ -1,11 +1,11 @@
-//! Running `jj`, `gh` and `cargo` in the workspace.
+//! Running `jj`, `git`, `gh` and `cargo` in the workspace.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Where and how to run `jj`, `gh` and `cargo`. Tests set the environment.
+/// Where and how to run `jj`, `git`, `gh` and `cargo`. Tests set the environment.
 #[derive(Debug)]
 pub(crate) struct Tools {
     pub(crate) dir: PathBuf,
@@ -112,6 +112,14 @@ impl Tools {
         capture(self.command(&self.gh, args), "gh", args)
     }
 
+    /// `git` in `dir` with its output captured, as bytes: paths need not be
+    /// UTF-8.
+    pub(crate) fn git(&self, dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+        let mut command = self.command("git", args);
+        command.current_dir(dir);
+        capture_bytes(command, "git", args)
+    }
+
     /// `cargo` in `dir`, where it looks for its configuration, with its
     /// output captured. rustup does not install the toolchain that a
     /// rust-toolchain.toml there names.
@@ -142,13 +150,18 @@ fn workspace_dir(current: &Path, root: Option<&Path>) -> PathBuf {
     }
 }
 
-fn capture(mut command: Command, program: &str, args: &[&str]) -> Result<String, String> {
+fn capture(command: Command, program: &str, args: &[&str]) -> Result<String, String> {
+    let output = capture_bytes(command, program, args)?;
+    String::from_utf8(output).map_err(|e| format!("{program}: {e}"))
+}
+
+fn capture_bytes(mut command: Command, program: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = command
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("{program}: {e}"))?;
     if output.status.success() {
-        String::from_utf8(output.stdout).map_err(|e| format!("{program}: {e}"))
+        Ok(output.stdout)
     } else {
         Err(format!(
             "{program} {} failed: {}",

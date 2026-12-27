@@ -27,5 +27,7 @@ read [the workflow](../../docs/jj.md#workflow).
   `jj git init --colocate` / `jj git colocation enable`.
 - When the work is merged: `jjx wr <topic>` (forgets it and deletes the
   directory; without jjx, `jj workspace forget <topic>` and delete it).
+  Where `jj tidy --auto` runs, it removes merged ones unused for days;
+  enter an old one with `jjx wt <topic>`, which counts as use.
 - Cleaning up the repository (merged changes, conflicted bookmarks, other
   workspaces): skill `jj-cleanup`.

@@ -299,23 +299,21 @@ fn pull_here(tools: &Tools, target: Option<&str>) -> Result<(), String> {
 /// empty there are merged, and so are divergent copies of trunk commits
 /// with the same changes. Changes on top of merged ones move onto trunk,
 /// everything else stays where it is. Then offers to remove the other
-/// workspaces that hold nothing else; `confirm` asks. `offline` skips the
-/// fetch; so does a fetch that cannot reach origin.
+/// workspaces that hold nothing else; `confirm` asks. Conflicted bookmarks
+/// get origin's version (see `force_origin`). `offline` skips the fetch; so does a fetch that cannot reach origin.
 pub(crate) fn tidy(
     tools: &Tools,
     dry_run: bool,
     offline: bool,
     confirm: &mut dyn FnMut(&str) -> bool,
 ) -> Result<(), String> {
-    if offline {
-        eprintln!("jjx: offline: not fetching, trunk is as fetched last");
-    } else {
-        fetch_if_reachable(tools)?;
-    }
+    fetch_unless(tools, offline)?;
+    force_origin(tools, dry_run)?;
     track_pushed(tools, dry_run)?;
     // First, so that their files count and go along with the abandon.
     let (mut removable, others) = workspaces::snapshot_others(tools)?;
     let merged = merged(tools)?;
+    forget_merged_conflicts(tools, merged.as_deref(), dry_run)?;
     removable.extend(workspaces::without_changes(
         tools,
         &others,
@@ -334,6 +332,129 @@ pub(crate) fn tidy(
         workspaces::update_stale(tools, &others);
     }
     removed
+}
+
+/// `jj tidy --auto`: like `tidy`, but asks nothing and is stricter (see
+/// `auto`): only what is unused for `idle`, and no change that stays moves.
+pub(crate) fn tidy_auto(
+    tools: &Tools,
+    dry_run: bool,
+    offline: bool,
+    idle: Idle,
+) -> Result<(), String> {
+    // Not updated here: that replaces files someone may be editing.
+    if let Err(e) = log(tools, "@", "") {
+        return Err(if e.contains("stale") {
+            format!(
+                "the workspace it runs in is stale; look for unsaved edits there, then run \
+                 jj workspace update-stale: {e}"
+            )
+        } else {
+            e
+        });
+    }
+    fetch_unless(tools, offline)?;
+    force_origin(tools, dry_run)?;
+    auto::clean(tools, dry_run, idle)
+}
+
+fn fetch_unless(tools: &Tools, offline: bool) -> Result<(), String> {
+    if offline {
+        eprintln!("jjx: offline: not fetching, trunk is as fetched last");
+        return Ok(());
+    }
+    fetch_if_reachable(tools)
+}
+
+/// Set the conflicted bookmarks that origin has to origin's version. The
+/// local versions stay in the repository, without the bookmark; it names
+/// them.
+fn force_origin(tools: &Tools, dry_run: bool) -> Result<(), String> {
+    for conflict in conflicted_bookmarks(tools)? {
+        let name = &conflict.name;
+        let origin = at_origin(name);
+        // One commit: not gone from origin.
+        if !resolves(tools, &origin) {
+            continue;
+        }
+        let local: Vec<_> = conflict
+            .commits
+            .iter()
+            .filter(|commit| !resolves(tools, &format!("{commit} & {origin}")))
+            .map(|commit| format!("{commit:.12}"))
+            .collect();
+        eprintln!(
+            "jjx: bookmark {name} is conflicted: {} origin's; was also at {}",
+            if dry_run { "would take" } else { "taking" },
+            local.join(", ")
+        );
+        if !dry_run {
+            tools.jj_run(&[
+                "bookmark",
+                "set",
+                &quote(name),
+                "-r",
+                &origin,
+                "--allow-backwards",
+            ])?;
+        }
+    }
+    Ok(())
+}
+
+/// Forget the conflicted bookmarks that origin no longer has when all their
+/// commits are on trunk or in `merged` (a revset); name the others.
+fn forget_merged_conflicts(
+    tools: &Tools,
+    merged: Option<&str>,
+    dry_run: bool,
+) -> Result<(), String> {
+    for conflict in conflicted_bookmarks(tools)? {
+        let name = &conflict.name;
+        if resolves(tools, &at_origin(name)) {
+            continue;
+        }
+        let unmerged = format!(
+            "({}) ~ ::trunk() ~ ({})",
+            conflict.commits.join(" | "),
+            merged.unwrap_or("none()")
+        );
+        if !none(tools, &unmerged)? {
+            eprintln!(
+                "jjx: keeping conflicted bookmark {name}: not on origin, with unmerged changes"
+            );
+        } else if dry_run {
+            eprintln!("jjx: would forget conflicted bookmark {name}: merged, not on origin");
+        } else {
+            tools.jj_run(&["bookmark", "forget", &format!("exact:{}", quote(name))])?;
+        }
+    }
+    Ok(())
+}
+
+/// A conflicted local bookmark and the commits it may be at.
+struct Conflicted {
+    name: String,
+    commits: Vec<String>,
+}
+
+fn conflicted_bookmarks(tools: &Tools) -> Result<Vec<Conflicted>, String> {
+    let list = tools.jj(&[
+        "bookmark",
+        "list",
+        "--conflicted",
+        "-T",
+        r#"if(conflict && !remote,
+            added_targets.map(|c| c.commit_id()).join(",") ++ " " ++ stringify(name) ++ "\n")"#,
+    ])?;
+    Ok(lines(&list)
+        .iter()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(commits, name)| Conflicted {
+            name: name.to_owned(),
+            commits: commits.split(',').map(str::to_owned).collect(),
+        })
+        .collect())
 }
 
 /// `jj git fetch`, or nothing when origin cannot be reached, e.g. without
@@ -391,7 +512,7 @@ fn track_pushed(tools: &Tools, dry_run: bool) -> Result<(), String> {
         "--all-remotes",
         "-T",
         r#"if(!conflict && normal_target && (!remote || (remote == "origin" && !tracked)),
-            if(remote, "origin ", "local ") ++ normal_target.commit_id() ++ " " ++ name ++ "\n")"#,
+            if(remote, "origin ", "local ") ++ normal_target.commit_id() ++ " " ++ stringify(name) ++ "\n")"#,
     ])?);
     let (local, untracked): (Vec<_>, Vec<_>) = refs.iter().partition(|r| r.starts_with("local "));
     for remote in untracked {
@@ -770,6 +891,12 @@ fn resolves(tools: &Tools, revset: &str) -> bool {
     log(tools, revset, r#""x""#).is_ok_and(|out| !out.is_empty())
 }
 
+/// Whether `revset` is empty; unlike `!resolves`, an error when jj fails:
+/// for what decides whether something may go.
+fn none(tools: &Tools, revset: &str) -> Result<bool, String> {
+    log(tools, revset, r#""x""#).map(|out| out.is_empty())
+}
+
 fn lines(out: &str) -> Vec<String> {
     out.lines()
         .map(str::trim)
@@ -788,9 +915,11 @@ fn quote(s: &str) -> String {
     serde_json::Value::from(s).to_string()
 }
 
+mod auto;
 mod direnv;
 mod workspaces;
 
+pub(crate) use auto::Idle;
 pub(crate) use workspaces::{wr, wt};
 
 #[cfg(test)]
