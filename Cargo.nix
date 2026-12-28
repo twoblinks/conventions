@@ -1264,10 +1264,10 @@ let
       };
       "libc" = rec {
         crateName = "libc";
-        version = "0.2.191";
+        version = "0.2.192";
         edition = "2021";
         readme = "README.md";
-        sha256 = "02i4j7pjh129y92rijaia4576131fa2xjsii1dc3c1fnlv4qgkb5";
+        sha256 = "0223jax4v8rxd5qkll78qsig4y9892z73h2ccgfrxq3pad8bxk4c";
         hasBuildScript = true;
         features = {
           "default" = [ "std" ];
