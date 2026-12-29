@@ -1,5 +1,8 @@
 //! `jjx`: fetch, push, sync, pull request and workspace helpers for jj. jj
 //! aliases run it (`jj util exec -- jjx <command>`), see `nix/jj/`.
+//!
+//! The shell uses the path printed by `wt` to enter a workspace and the
+//! one printed by `wr` to return to the default workspace after removal.
 
 mod flow;
 mod run;

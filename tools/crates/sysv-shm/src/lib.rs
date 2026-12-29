@@ -11,6 +11,9 @@ use std::io::Error;
 /// still attaches only loses its key: the kernel frees it when the last
 /// process detaches.
 ///
+/// The caller chooses the segment. This call does not check whether its
+/// creator or any process using it is still running.
+///
 /// # Errors
 ///
 /// The OS error: `EPERM` or `EACCES` for another user's segment, `EINVAL`
