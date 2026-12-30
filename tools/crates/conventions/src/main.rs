@@ -1,4 +1,8 @@
 //! `conventions`: link shared agent conventions (rules, skills) into a project.
+//!
+//! `init` writes the project's instructions and session hook before running
+//! `sync`. Subsequent sessions run `sync` directly. With repeated `--source`
+//! options each layer comes from the first directory that contains it.
 
 mod direnv;
 mod init;

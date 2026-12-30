@@ -3,6 +3,10 @@
 //! and loaded into Docker or Podman; the container is managed by the dev
 //! container CLI from `.devcontainer/devcontainer.json`, as VS Code does.
 //! docs/devcontainer.md.
+//!
+//! `config` and `init` work without a container runtime. `shell` (the
+//! default) and `exec` replace this process with the dev container CLI
+//! so the caller receives its exit status.
 
 mod devc;
 mod run;

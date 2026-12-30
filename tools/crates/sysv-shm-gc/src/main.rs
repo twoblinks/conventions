@@ -9,6 +9,10 @@
 //! user's segments, otherwise one's own; a segment meant to outlive its
 //! creator with nothing attached goes too. darwinModules.claude-sandbox runs
 //! it every minute (docs/claude-sandbox.md).
+//!
+//! `--dry-run` prints candidates for all owners without calling
+//! [`sysv_shm::remove`]. A normal run skips segments that disappeared
+//! or belong to someone else when the kernel refuses permission.
 
 use std::io::Error;
 use std::process::{Command, ExitCode};

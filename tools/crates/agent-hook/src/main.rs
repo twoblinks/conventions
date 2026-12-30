@@ -5,6 +5,9 @@
 //! `EnterWorktree`, so it starts no other program, except one jj call
 //! (no snapshot, no import from git) with a time limit for an
 //! `EnterWorktree` into a jj workspace.
+//!
+//! A successful exit with no output leaves the decision to Claude Code.
+//! This also happens when the event cannot be read or parsed.
 
 mod scratch;
 mod shell;
