@@ -245,7 +245,7 @@ applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads 
 |---|---|
 | `members` | `{ <member> = package; }` (what `crate2nixMembers` returns). |
 | `binary { package; pname ? package; }` | The member's package, the same derivation as in `members`, with `meta.mainProgram` merged in; a variant made with `override` or `overrideAttrs` keeps the name. |
-| `test <member> { inputs ? [ ]; env ? { }; kinds ? true; targets ? null; }` | The member's unit and integration tests, compiled at `-C opt-level=1` and run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. `kinds` is crate2nix's `runTests`: `true` for all, or a list of `lib`, `bins`, `integration` (integration tests) and `doc`; `[ "lib" ]` compiles the library's test executable alone, neither the library as an rlib nor the binaries, as `cargo test --lib`. `targets` names the only targets to run (`[ "api" ]` for `tests/api.rs`), on the test build of all kinds, which the member's tests without `kinds` share. |
+| `test <member> { inputs ? [ ]; env ? { }; kinds ? true; targets ? null; }` | The member's unit and integration tests, compiled at `-C opt-level=0` and run by crate2nix in the crate's source with `inputs` on PATH (their setup hooks run: `pkgs.cacert` sets `SSL_CERT_FILE`) and `env` in the environment. `kinds` is crate2nix's `runTests`: `true` for all, or a list of `lib`, `bins`, `integration` (integration tests) and `doc`; `[ "lib" ]` compiles the library's test executable alone, neither the library as an rlib nor the binaries, as `cargo test --lib`. `targets` names the only targets to run (`[ "api" ]` for `tests/api.rs`), on the test build of all kinds, which the member's tests without `kinds` share. |
 | `clippy <member>` | crate2nix's `clippy` and `clippyTests` checks together. They check regular and test targets with the member's Cargo lints, `-D warnings` and `-C opt-level=0`, emitting metadata only. |
 | `cargoNixCurrent` | Fails when `Cargo.nix` does not list the packages of `Cargo.lock`, by name and version, or a member's tests and binaries as Cargo infers them in its directory (`tests/*.rs`, `tests/*/main.rs`, `src/main.rs`, `src/bin/*.rs`, `src/bin/*/main.rs`; not with `autotests`/`autobins` off, nor where a declared target takes the name or path), or lists a target whose file is gone: crate2nix builds only the tests `Cargo.nix` lists. |
 | `cargoProfileStandard` | Fails when the release profile of `Cargo.toml` or `Cargo.nix` is not the standard, or `Cargo.nix` is stale ("Release profile" below). |
@@ -254,11 +254,16 @@ applyCargoProfiles; crate2nixConfig; }` (and `releaseProfile`, for tests) reads 
 
 Where the release profile applies, the tests build with the profile
 `ci-test` (crate2nix's `testCargoProfile`): the packages' profile
-(`release`), with opt-level 1,
+(`release`), with opt-level 0,
 debug assertions and overflow checks for each workspace member alone
-(`package.<member>`). Without the profiles, `localCrates.test.build` adds
-the same flags to the members. Dependencies, path dependencies outside
-the workspace included, keep their release settings and share
+(`package.<member>`). Where a member's tests compute a lot, set
+`cargoProfiles.ci-test.package.<member>.opt-level = 1` in the workspace's
+`crate2nixConfig`. It covers that member alone: members it depends on
+need their own entry if the time is spent there. Without the profiles,
+`localCrates.test.build` adds the same flags to the members, and
+`cargoProfiles` has no effect: append `-C opt-level=1` to that member's
+flags in `localCrates.test.build.overrideBuildRustCrateArgs` instead.
+Dependencies, path dependencies outside the workspace included, keep their release settings and share
 derivations with the packages wherever features and dependencies match;
 sts' check `crate2nix-test-shares-dependencies` fails when a crate2nix
 sync breaks that. Clippy uses opt-level 0 for the targets it checks,
@@ -559,7 +564,7 @@ with `flakeModules.rust` as `conventions.rust.workspace.applyCargoProfiles
   every crate, dependencies included: arithmetic overflow panics.
 - No `-C strip`: nixpkgs' stdenv strips the binaries.
 - The members' tests build with the profile `ci-test` (`release` with
-  `-C opt-level=1 -C debug-assertions=on -C overflow-checks=on` for the
+  `-C opt-level=0 -C debug-assertions=on -C overflow-checks=on` for the
   members only); clippy appends its flags (the same assertions, `-C
   opt-level=0`) after the profile's, so they win.
 - `checks` gains `cargo-profile`, which fails when `Cargo.toml`'s

@@ -1089,10 +1089,10 @@ in
           && !lib.hasInfix "CARGO_MANIFEST_DIR" (fixture.members.hello.postConfigure or "")
         ) "crate2nixWorkspace: the tests are not compiled with CARGO_MANIFEST_DIR in the store";
         assert lib.assertMsg (
-          lastOptLevel helloTest.testCrate == "1"
+          lastOptLevel helloTest.testCrate == "0"
           && has "-C debug-assertions=on" helloTest.testCrate
           && lastOptLevel (depOf "fetched" helloTest.testCrate) == "3"
-        ) "crate2nixWorkspace: the member's test build is not at opt-level 1, or a dependency is";
+        ) "crate2nixWorkspace: the member's test build is not at opt-level 0, or a dependency is";
         assert lib.assertMsg (
           lib.hasInfix "rust_hello-0.1.0-test" helloTest.checkPhase
           && lib.elem pkgs.hello helloTest.nativeBuildInputs
@@ -1301,11 +1301,11 @@ in
         # With the profile's flags in the crate's options: the tests' and
         # clippy's opt-levels still come last.
         assert lib.assertMsg (
-          lastOptLevel (profiles.test "app" { }).testCrate == "1"
+          lastOptLevel (profiles.test "app" { }).testCrate == "0"
           && lastOptLevel (profiles.clippy "app").clippyTests == "0"
           && lastOptLevel (profiles.clippy "app").clippy == "0"
           && (depOf "dep" (profiles.test "app" { }).testCrate).drvPath == (depOf "dep" profilesApp).drvPath
-        ) "crate2nixWorkspace: with the profile, the test build is not at opt-level 1 or clippy not at 0";
+        ) "crate2nixWorkspace: with the profile, the test build or clippy is not at opt-level 0";
         assert lib.assertMsg (
           membersDefault.app.drvPath == profilesApp.drvPath
           && membersOff.app.drvPath == profilesOff.members.app.drvPath

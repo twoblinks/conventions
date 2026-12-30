@@ -389,8 +389,11 @@ let
         fallback (if config.applyCargoProfiles == true then ciTestProfile else null)
       );
       # The packages' profile (`cargoProfile`, release by default), with
-      # what `cargo test`'s dev profile checks and opt-level 1 (a large
-      # test harness compiles much faster than at 3) for each member alone
+      # what `cargo test`'s dev profile checks and its opt-level 0 (most
+      # tests wait more than they compute, and compile much faster than at
+      # 1; where a member's tests compute a lot, set
+      # `cargoProfiles.ci-test.package.<member>.opt-level = 1`, also for
+      # the members it spends the time in) for each member alone
       # (`package.<member>`): the dependencies, path dependencies outside
       # the workspace included, and the build scripts and proc macros keep
       # the packages' settings, so the tests share their derivations with
@@ -402,7 +405,7 @@ let
         ${ciTestProfile} = {
           inherits = fallback (if config.cargoProfile == null then "release" else config.cargoProfile);
           package = lib.genAttrs memberNames (_: {
-            opt-level = fallback 1;
+            opt-level = fallback 0;
             debug-assertions = fallback true;
             overflow-checks = fallback true;
           });
@@ -414,7 +417,7 @@ let
         test.build.overrideBuildRustCrateArgs = lib.mkIf (config.applyCargoProfiles != true) (
           crate:
           lib.optionalAttrs (workspaceMembers ? ${crate.crateName}) {
-            extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ testFlags ++ [ "-C opt-level=1" ];
+            extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ testFlags ++ [ "-C opt-level=0" ];
           }
         );
         lints = fallback (
